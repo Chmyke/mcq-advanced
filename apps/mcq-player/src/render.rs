@@ -330,7 +330,7 @@ pub fn question_view(
                             "aria-describedby": "report-hint",
                             onchange: move |_| on_report.call(()),
                         }
-                        Glyph { icon: Icon::Warning }
+                        Glyph { icon: Icon::Help }
                         span { "{t.report}" }
                     }
                     p { id: "report-hint", class: "muted report-hint", "{t.report_hint}" }
@@ -415,7 +415,7 @@ pub fn segments(
                     title: "{name}",
                     onclick: move |_| on_go.call(i),
                     // A glyph, not a colour: it shows over any state, flag included.
-                    if reported { span { class: "segment-report", "aria-hidden": "true", "!" } }
+                    if reported { span { class: "segment-report", "aria-hidden": "true", "?" } }
                 }
             }
             if let Some(left) = cursor { span { class: "time-cursor", "aria-hidden": "true", style: "left: {left}%" } }

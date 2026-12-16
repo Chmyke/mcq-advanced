@@ -703,7 +703,7 @@ fn decision_lines(
             .iter()
             .map(|o| quoted(paper, &formulas, question, o))
             .collect::<Vec<_>>()
-            .join("», «")
+            .join(c.quote_join)
     };
     report
         .adjustments
@@ -1126,7 +1126,9 @@ pub fn report_view(
                         for (row, wrong, value, words, class) in question_cells {
                             tr { key: "{row.id}", class: if row.neutralized { "neutralized" } else { "" },
                                 td { class: "num", "Q{row.number}" }
-                                th { scope: "row", "{row.statement}" }
+                                th { scope: "row", "{row.statement}"
+                                    if row.neutralized { " " span { class: "pill", "{c.neutralized_pill}" } }
+                                }
                                 td { class: "num", span { class: "meter {rate_class(f64::from(row.shares[0]) / 100.0)}", style: "--share: {row.shares[0]}%" } " {row.shares[0]} %" }
                                 td { class: "num", "{row.shares[1]} %" }
                                 td { class: "num", "{row.shares[2]} %" }
@@ -1139,7 +1141,7 @@ pub fn report_view(
                                 }
                                 td { class: "d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
                                 td { class: "num",
-                                    if row.reported > 0 { span { class: "pill part", Glyph { icon: Icon::Flag } " {row.reported}" } }
+                                    if row.reported > 0 { span { class: "pill report", title: "{c.reported_pill}", Glyph { icon: Icon::Help } " {row.reported}" } }
                                 }
                                 td { class: "row-actions",
                                     IconButton { icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: { let id = row.id.clone(); move |_| on_action.call(ReportAction::Question(id.clone())) } }
@@ -1350,7 +1352,7 @@ pub fn question_view(
             for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
             p { "{figures}" }
             if let Some((line, class)) = d_line { p { class: "d {class}", title: "{c.glossary[0]}", "{line}" } }
-            if let Some(line) = reported { p { class: "notice warn", Glyph { icon: Icon::Flag } " {line}" } }
+            if let Some(line) = reported { p { class: "notice report", Glyph { icon: Icon::Help } " {line}" } }
             h2 { "{distribution}" }
             ul { class: "class-answers",
                 for (k, (letter, text, share, picked, right, also)) in rows.into_iter().enumerate() {
@@ -1445,7 +1447,7 @@ pub fn timeline_view(
                 let mut line = fill_quoted(
                     c.tl_answer,
                     &[("question", qname(question_id))],
-                    &[("options", options.join("», «"))],
+                    &[("options", options.join(c.quote_join))],
                 );
                 let verdict = match status {
                     Status::Correct => c.tl_right,

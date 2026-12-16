@@ -228,6 +228,9 @@ p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: va
 .pill.ok { color: var(--ok); } .pill.part { color: var(--part); } .pill.ko { color: var(--ko); }
 .pill.flag { padding: .05rem .3rem; }
 .pill.info { color: var(--accent); background: var(--accent-soft); }
+/* A report "unclear" from the students: a question mark, never the private flag. */
+.pill.report { color: var(--accent); }
+.notice.report { border-left: 4px solid var(--accent); background: var(--accent-soft); }
 .arrangements p, .arrangements ul { margin: .2rem 0; }
 /* A share as a short bar before its figure. */
 .meter { display: inline-block; vertical-align: middle; width: 4rem; height: .5rem; border-radius: .25rem; background: linear-gradient(to right, var(--muted) var(--share), var(--border) var(--share)); }
