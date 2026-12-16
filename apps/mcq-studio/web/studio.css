@@ -259,7 +259,8 @@ td.row-actions { display: table-cell; white-space: nowrap; }
 td.row-actions > * + * { margin-left: .35rem; }
 table.questions { min-width: 54rem; }
 table.questions tbody th { font-weight: 400; min-width: 12rem; }
-table.questions td:nth-child(6) { min-width: 9rem; }
+/* The wrong answer chosen most: room for its text. */
+table.questions td:nth-child(7) { min-width: 9rem; }
 .question-page h2 { margin-top: 1.2rem; }
 table.marks td.num:has(.meter) { white-space: nowrap; }
 .meter { width: 3rem; }
