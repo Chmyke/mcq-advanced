@@ -429,3 +429,12 @@ button.danger { color: var(--ko); border-color: var(--ko); }
   .sheet.card { border: none; padding: 0; margin: 0; }
   .sheet .sheet-question { break-inside: avoid; }
 }
+/* "Next flagged" on one line where the bar has room for it. */
+@media (min-width: 561px) {
+  .exam-nav .jump > .label { white-space: nowrap; }
+}
+/* After handing in and in the correction, the buttons keep their words on a narrow window too:
+   saving, sharing, erasing and printing are not gestures an icon alone says. */
+@media (max-width: 40rem) and (hover: hover) {
+  :is(.step-buttons, .erase, .result-buttons, .sheet-actions, .score .actions) [data-icon="shown"] > .label { display: inline; }
+}
