@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-analysis"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-engine",
  "mcq-grade",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.3",
  "mcq-convert",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-convert"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-edit",
  "mcq-format",
@@ -3238,7 +3238,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-crypto"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -3252,7 +3252,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-demo"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-analysis",
  "mcq-crypto",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-edit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-format",
  "mcq-lint",
@@ -3276,7 +3276,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-format",
  "mcq-model",
@@ -3285,21 +3285,21 @@ dependencies = [
 
 [[package]]
 name = "mcq-format"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-model",
 ]
 
 [[package]]
 name = "mcq-grade"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-model",
 ]
 
 [[package]]
 name = "mcq-highlight"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-model",
  "syntect",
@@ -3307,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-lint"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-format",
  "mcq-math",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-math"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "math-core",
  "mcq-format",
@@ -3326,11 +3326,11 @@ dependencies = [
 
 [[package]]
 name = "mcq-model"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "mcq-player"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dioxus",
  "dioxus-ssr",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-publish"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mcq-crypto",
  "mcq-format",
@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "mcq-studio"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dioxus",
  "dioxus-ssr",
