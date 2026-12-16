@@ -96,6 +96,11 @@ async function studio(page, base, send) {
   await page.waitFor("!document.querySelector('.statement textarea') || document.querySelector('.statement textarea').value !== 'Which are prime?'", 'the demo paper');
   expect(await page.run("document.querySelectorAll('.q-item').length") !== 4,
     'studio: the editor keeps the draft while the sample class says its paper is in');
+  // The EXAM pill of Correct stays a pill: a page class of the same name once made it a disc.
+  await page.click("[...document.querySelectorAll('header button')][3]", 'the Correct tab');
+  await page.waitFor("document.querySelector('.package-codes .mode-badge.mode-exam')", 'the EXAM pill in Correct');
+  expect(await page.run("document.querySelector('.package-codes .mode-badge').getBoundingClientRect().height < 32"),
+    'studio: the EXAM pill of Correct is not a pill');
   await page.click("document.querySelector('details.tour .leave-tour')", 'leave the sample class');
   await page.waitFor("!document.querySelector('details.tour') && document.querySelectorAll('.q-item').length === 4", 'the draft back');
   expect(await page.run("location.search.includes('demo')") === false,
@@ -227,7 +232,7 @@ async function player(page, base, send, dialogs) {
   await send('Page.navigate', { url: `${base}/player/?lang=en&paper=check.mcqpack` });
   await page.waitFor("document.getElementById('name')", 'the name field after the reload');
   // The opening screen names the paper and its mode before anything is typed.
-  expect(await page.run("!!document.querySelector('.cover h1') && !!document.querySelector('.cover .mode-badge.practice')"),
+  expect(await page.run("!!document.querySelector('.cover h1') && !!document.querySelector('.cover .mode-badge.mode-practice')"),
     'player: the opening screen shows no title or no PRACTICE pill');
   await page.run("document.getElementById('name').select()");
   await page.type("document.getElementById('name')", 'Web Check', 'the name field');

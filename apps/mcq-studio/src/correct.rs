@@ -244,8 +244,8 @@ pub struct MarkRow {
     pub limit: u32,
     /// Extra time declared: an arrangement to know of, not a fault.
     pub extension: TimeExtension,
-    /// Listed among the copies to look at closely.
-    pub flagged: bool,
+    /// Why the copy is listed among those to look at closely; empty when it is not.
+    pub concerns: Vec<Anomaly>,
 }
 
 /// Extra time declared is information about a copy, not something wrong with it.
@@ -269,12 +269,6 @@ fn names_in(anomaly: &Anomaly) -> Vec<&str> {
 
 /// The marks table, in name order.
 pub fn mark_rows(report: &Report) -> Vec<MarkRow> {
-    let flagged: Vec<&str> = report
-        .anomalies
-        .iter()
-        .filter(|a| is_concern(a))
-        .flat_map(names_in)
-        .collect();
     report
         .students
         .iter()
@@ -289,7 +283,12 @@ pub fn mark_rows(report: &Report) -> Vec<MarkRow> {
             seconds: s.elapsed_seconds,
             limit: s.grade.time_limit_seconds,
             extension: s.extension,
-            flagged: flagged.contains(&s.name.as_str()),
+            concerns: report
+                .anomalies
+                .iter()
+                .filter(|a| is_concern(a) && names_in(a).contains(&s.name.as_str()))
+                .cloned()
+                .collect(),
         })
         .collect()
 }
@@ -571,6 +570,52 @@ fn too_hard_line(c: &CorrectTexts, question: String, facility: f64, blank: f64) 
         template,
         &[("question", question), ("pct", missed), ("blank", blank)],
     )
+}
+
+/// Why `name`'s copy is to look at closely, in a few words: the marks table shows it under the
+/// name, the whole sentence of the list below on hover.
+pub fn flag_reason(anomaly: &Anomaly, name: &str, c: &CorrectTexts) -> String {
+    match anomaly {
+        Anomaly::SameName { count, .. } => fill(c.flag_same_name, &[("n", count.to_string())]),
+        Anomaly::UnknownQuestions { count, .. } => {
+            fill(c.flag_unknown_questions, &[("n", count.to_string())])
+        }
+        Anomaly::Identical { first, second, .. } => {
+            let other = if first == name { second } else { first };
+            fill(c.flag_identical, &[("name", other.clone())])
+        }
+        Anomaly::LeftWindow { times, .. } => fill(c.flag_left_window, &[("n", times.to_string())]),
+        Anomaly::Overtime { seconds, .. } => {
+            fill(c.flag_overtime, &[("minutes", minutes(*seconds))])
+        }
+        Anomaly::Fast { elapsed_seconds, .. } | Anomaly::Hurried { elapsed_seconds, .. } => {
+            let template = if matches!(anomaly, Anomaly::Fast { .. }) {
+                c.flag_fast
+            } else {
+                c.flag_hurried
+            };
+            fill(template, &[("minutes", minutes(*elapsed_seconds))])
+        }
+        Anomaly::OtherPaper { .. } | Anomaly::ExtraTime { .. } => String::new(),
+    }
+}
+
+/// Under a flagged name: a warning, why in a few words, and every whole sentence on hover.
+fn flag_cell(row: &MarkRow, c: &'static CorrectTexts) -> Element {
+    if row.concerns.is_empty() {
+        return rsx! {};
+    }
+    let short: Vec<String> = row.concerns.iter().map(|a| flag_reason(a, &row.name, c)).collect();
+    let short = short.join(" \u{b7} ");
+    let whole: Vec<String> = row.concerns.iter().map(|a| anomaly_line(a, c)).collect();
+    let whole = whole.join("\n");
+    rsx! {
+        span { class: "flag-reason", title: "{whole}",
+            Glyph { icon: Icon::Warning }
+            span { class: "sr-only", "{c.flagged}: " }
+            " {short}"
+        }
+    }
 }
 
 fn anomaly_line(anomaly: &Anomaly, c: &CorrectTexts) -> String {
@@ -1187,7 +1232,7 @@ pub fn report_view(
                             tr { key: "{row.copy_id}",
                                 th { scope: "row",
                                     "{row.name}"
-                                    if row.flagged { " " span { class: "pill part flag", title: "{c.flagged}", Glyph { icon: Icon::Warning } span { class: "sr-only", "{c.flagged}" } } }
+                                    {flag_cell(&row, c)}
                                     if row.extension != TimeExtension::None {
                                         " " span { class: "pill info", title: "{c.extra_time_pill}", Glyph { icon: Icon::Clock } " {row.extension.label()}" }
                                     }

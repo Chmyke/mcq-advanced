@@ -309,7 +309,8 @@ pub struct Texts {
 
     pub publish_blocked: &'static str,
     pub identity: &'static str,
-    pub identity_hint: &'static str,
+    /// What the key is for, how to get one, why to keep it: one short line each.
+    pub identity_hint: [&'static str; 3],
     pub load_identity: &'static str,
     pub passphrase: &'static str,
     pub unlock: &'static str,
@@ -318,8 +319,6 @@ pub struct Texts {
     pub confirm_passphrase: &'static str,
     pub create_and_download: &'static str,
     pub identity_ready: &'static str,
-    /// What the fingerprint is for, under it.
-    pub fingerprint_hint: &'static str,
     pub identity_saved: &'static str,
     pub identity_download_again: &'static str,
     pub identity_kept: &'static str,
@@ -373,12 +372,11 @@ pub struct Texts {
     pub opening_code: &'static str,
     pub end_code: &'static str,
     pub end_code_hint: &'static str,
-    pub fingerprint: &'static str,
     pub print_sheet: &'static str,
     pub sheet_questions: &'static str,
     pub sheet_duration: &'static str,
     pub no_limit: &'static str,
-    pub sheet_steps: [&'static str; 4],
+    pub sheet_steps: [&'static str; 3],
     /// Replaces the third step when the paper opens without a code.
     pub sheet_name_only: &'static str,
     pub sheet_correction_later: &'static str,
@@ -936,7 +934,7 @@ pub static EN: Texts = Texts {
     answer_placeholder: "Answer",
     explanation: "Explanation",
     explanation_placeholder: "E.g. 2x = 8, divide both sides by 2",
-    student_sees: "Shown to the student in the correction",
+    student_sees: "shown to the student in the correction",
     correct: "Correct answer",
     add_answer: "Answer",
     remove_answer: "Remove this answer",
@@ -1011,7 +1009,11 @@ pub static EN: Texts = Texts {
 
     publish_blocked: "Fix the errors shown in Write before publishing.",
     identity: "Your teacher key",
-    identity_hint: "One key for all your classes and papers: it signs what you publish and alone opens the copies. Keep its .mcqid file and its passphrase: without them, copies cannot be read.",
+    identity_hint: [
+        "What for: it seals your students' copies, so only you can open and mark them.",
+        "How: the first time, create it here in a minute (a passphrase and a .mcqid file). After that, load this file.",
+        "Why keep it: one key for all your papers. Without its file and its passphrase, the copies cannot be read.",
+    ],
     load_identity: "Load my key (.mcqid)",
     passphrase: "Passphrase",
     unlock: "Unlock",
@@ -1019,8 +1021,7 @@ pub static EN: Texts = Texts {
     new_passphrase: "New passphrase (12 characters or more)",
     confirm_passphrase: "Same passphrase again",
     create_and_download: "Create and download",
-    identity_ready: "Key ready. Fingerprint:",
-    fingerprint_hint: "The fingerprint is a check code that students compare with the room sheet: a paper signed by someone else shows another one.",
+    identity_ready: "Key ready.",
     identity_saved: if ON_DESKTOP {
         "Your key was saved as teacher-key.mcqid, in the folder you chose. Keep it somewhere safe (a USB key, your cloud storage): with its passphrase, it alone opens your students' copies, on any computer."
     } else {
@@ -1031,7 +1032,7 @@ pub static EN: Texts = Texts {
     identity_forget: "Forget the key kept in this browser",
     create_other_identity: "Create another key",
     create_other_warning: "Careful: the copies of the papers published with your current key open with it alone. Create another one only if you have lost it for good.",
-    no_key_yet: "I don't have a key yet (a new key will not open the copies of a paper already published)",
+    no_key_yet: "First time? Create my key",
     create_first_warning: "Already published with a key? Load that one instead: a new key will not open its copies.",
     identity_lock: "Lock",
     identity_lock_tip: "Lock my key: its passphrase will be asked again before publishing or correcting",
@@ -1076,14 +1077,12 @@ pub static EN: Texts = Texts {
     opening_code: "Opening code",
     end_code: "End code",
     end_code_hint: "Keep it secret until every copy is in. Note it or print the teacher sheet; Correct also shows it again with your key.",
-    fingerprint: "Teacher fingerprint",
     print_sheet: "Print the room sheet",
     sheet_questions: "Questions",
     sheet_duration: "Duration",
     no_limit: "no limit",
     sheet_steps: [
         "Open the paper in the player: https://mickaelmancini.com/mcq-advanced/player/ (or the MCQ Advanced app).",
-        "Check that the fingerprint shown is the one on this sheet.",
         "Type your name, then the opening code.",
         "When done, hand in, save your copy and send the file to your teacher.",
     ],
@@ -1378,7 +1377,7 @@ pub static FR: Texts = Texts {
     answer_placeholder: "Réponse",
     explanation: "Explication",
     explanation_placeholder: "Ex. : 2x = 8, il reste à diviser par 2",
-    student_sees: "Vu par le candidat à la correction",
+    student_sees: "visible par le candidat à la correction",
     correct: "Bonne réponse",
     add_answer: "Réponse",
     remove_answer: "Retirer cette réponse",
@@ -1453,7 +1452,11 @@ pub static FR: Texts = Texts {
 
     publish_blocked: "Corrigez les erreurs signalées dans Écrire avant de publier.",
     identity: "Votre clé de professeur",
-    identity_hint: "Une seule pour toutes vos classes et tous vos QCM : elle signe ce que vous publiez et elle seule ouvre les copies. Gardez son fichier .mcqid et sa phrase de passe : sans eux, les copies sont illisibles.",
+    identity_hint: [
+        "À quoi elle sert : elle scelle les copies de vos élèves, vous seul pouvez les ouvrir et les corriger.",
+        "Comment l'avoir : la première fois, créez-la ici en une minute (une phrase de passe et un fichier .mcqid). Ensuite, chargez ce fichier.",
+        "Pourquoi la garder : une seule clé pour tous vos QCM. Sans son fichier et sa phrase de passe, les copies restent illisibles.",
+    ],
     load_identity: "Charger ma clé (.mcqid)",
     passphrase: "Phrase de passe",
     unlock: "Déverrouiller",
@@ -1461,8 +1464,7 @@ pub static FR: Texts = Texts {
     new_passphrase: "Nouvelle phrase de passe (12 caractères au moins)",
     confirm_passphrase: "La même phrase, encore",
     create_and_download: "Créer et télécharger",
-    identity_ready: "Clé prête. Empreinte :",
-    fingerprint_hint: "L'empreinte est un code de vérification que les candidats comparent à la fiche de salle : un QCM signé par quelqu'un d'autre en montre une autre.",
+    identity_ready: "Clé prête.",
     identity_saved: if ON_DESKTOP {
         "Votre clé est enregistrée sous cle-professeur.mcqid, dans le dossier choisi. Gardez-la en lieu sûr (clé USB, stockage en ligne) : avec sa phrase de passe, elle seule ouvre les copies de vos candidats, sur n'importe quel ordinateur."
     } else {
@@ -1473,7 +1475,7 @@ pub static FR: Texts = Texts {
     identity_forget: "Oublier la clé gardée dans ce navigateur",
     create_other_identity: "Créer une autre clé",
     create_other_warning: "Attention : les copies des QCM publiés avec votre clé actuelle ne s'ouvriront qu'avec elle. N'en créez une autre que si vous l'avez perdue pour de bon.",
-    no_key_yet: "Je n'ai pas encore de clé (une nouvelle clé n'ouvrira pas les copies d'un QCM déjà publié)",
+    no_key_yet: "Première fois ? Créer ma clé",
     create_first_warning: "Vous avez déjà publié avec une clé ? Chargez plutôt celle-là : une nouvelle clé n'ouvrira pas ses copies.",
     identity_lock: "Verrouiller",
     identity_lock_tip: "Verrouiller ma clé : sa phrase de passe sera redemandée avant de publier ou de corriger",
@@ -1518,14 +1520,12 @@ pub static FR: Texts = Texts {
     opening_code: "Code d'ouverture",
     end_code: "Code de fin",
     end_code_hint: "Gardez-le secret jusqu'à la remise de toutes les copies. Notez-le ou imprimez la fiche enseignant ; Corriger le retrouve aussi avec votre clé.",
-    fingerprint: "Empreinte du professeur",
     print_sheet: "Imprimer la fiche de salle",
     sheet_questions: "Questions",
     sheet_duration: "Durée",
     no_limit: "sans limite",
     sheet_steps: [
         "Ouvrez le sujet dans le lecteur : https://mickaelmancini.com/mcq-advanced/player/ (ou l'application MCQ Advanced).",
-        "Vérifiez que l'empreinte affichée est celle de cette fiche.",
         "Saisissez votre nom, puis le code d'ouverture.",
         "À la fin, rendez votre copie, enregistrez-la et envoyez le fichier à votre enseignant.",
     ],
@@ -1754,6 +1754,20 @@ pub struct CorrectTexts {
     pub columns: [&'static str; 8],
     /// On a name listed among the copies to look at closely.
     pub flagged: &'static str,
+    /// Why, in a few words, under the name: `{n}` copies under the same name.
+    pub flag_same_name: &'static str,
+    /// `{n}` answers to questions the key lacks.
+    pub flag_unknown_questions: &'static str,
+    /// `{name}`: the student with the same answers.
+    pub flag_identical: &'static str,
+    /// `{n}` times out of the exam window.
+    pub flag_left_window: &'static str,
+    /// `{minutes}` over the limit.
+    pub flag_overtime: &'static str,
+    /// A very good copy, handed in after `{minutes}`.
+    pub flag_fast: &'static str,
+    /// Handed in after `{minutes}`, far sooner than the paper takes.
+    pub flag_hurried: &'static str,
     /// The extra time pill in the marks table.
     pub extra_time_pill: &'static str,
     /// Above the extra time declared, apart from the copies to look at.
@@ -1968,6 +1982,13 @@ pub static CORRECT_EN: CorrectTexts = CorrectTexts {
         "Details",
     ],
     flagged: "To look at closely",
+    flag_same_name: "{n} copies under this name",
+    flag_unknown_questions: "{n} {n:answer|answers} outside the key",
+    flag_identical: "same answers as {name}",
+    flag_left_window: "left the window {n} {n:time|times}",
+    flag_overtime: "{minutes} over time",
+    flag_fast: "very good in {minutes}",
+    flag_hurried: "handed in after {minutes}",
     extra_time_pill: "Extra time declared: the time is set against the student's own limit",
     arrangements_title: "Extra time declared (an arrangement, not an anomaly):",
     open_sheet: "Sheet",
@@ -2178,6 +2199,13 @@ pub static CORRECT_FR: CorrectTexts = CorrectTexts {
         "Détails",
     ],
     flagged: "À regarder de près",
+    flag_same_name: "{n} copies sous ce nom",
+    flag_unknown_questions: "{n} {n:réponse|réponse|réponses} hors corrigé",
+    flag_identical: "mêmes réponses que {name}",
+    flag_left_window: "{n} {n:sortie|sortie|sorties} de la fenêtre",
+    flag_overtime: "temps dépassé de {minutes}",
+    flag_fast: "très bonne en {minutes}",
+    flag_hurried: "rendue en {minutes}",
     extra_time_pill: "Temps majoré déclaré\u{a0}: la durée est comparée à la limite du candidat",
     arrangements_title: "Temps majoré déclaré (un aménagement, pas une anomalie)\u{a0}:",
     open_sheet: "Fiche",

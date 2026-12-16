@@ -234,7 +234,8 @@ fn the_room_sheet_shows_the_opening_code_and_never_the_end_code() {
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);
     assert!(html.contains("AAAA-BBBB-CCCC"), "{html}");
-    assert!(html.contains("FING-ERPR-INT0-0000"), "{html}");
+    // No fingerprint to compare: students never checked it, it only added noise.
+    assert!(!html.contains("FING-ERPR-INT0-0000"), "{html}");
     let later = FR.sheet_correction_later.replace('\'', "&#39;");
     assert!(html.contains(&later), "{html}");
     assert!(!html.contains("ZZZZ"), "{html}");

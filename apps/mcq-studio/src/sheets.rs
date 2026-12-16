@@ -57,12 +57,11 @@ pub fn room_sheet(sheet: &RoomSheet, t: &'static Texts) -> Element {
                 if let Some(code) = &sheet.opening_code {
                     dt { "{t.opening_code}" } dd { class: "mono big code-value", "{code}" }
                 }
-                dt { title: "{t.fingerprint_hint}", "{t.fingerprint}" } dd { class: "mono", "{sheet.fingerprint}" }
             }
             ol {
                 for (k, step) in t.sheet_steps.iter().enumerate() {
                     li { key: "{k}",
-                        if k == 2 && sheet.opening_code.is_none() { "{t.sheet_name_only}" } else { "{step}" }
+                        if k == 1 && sheet.opening_code.is_none() { "{t.sheet_name_only}" } else { "{step}" }
                     }
                 }
             }
@@ -93,7 +92,6 @@ pub fn teacher_sheet(sheet: &TeacherSheet, t: &'static Texts) -> Element {
                     dt { "{t.opening_code}" } dd { {code_row(&sheet.opening_code, t.teacher_sheet_opening_when)} }
                     dt { "{t.end_code}" } dd { {code_row(&sheet.end_code, t.teacher_sheet_end_when)} }
                 }
-                dt { "{t.fingerprint}" } dd { class: "mono", "{sheet.fingerprint}" }
             }
         }
     }

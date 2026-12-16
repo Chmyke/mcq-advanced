@@ -108,9 +108,9 @@ impl Cover {
 /// amber, a book and "PRACTICE" in blue.
 pub fn mode_badge(practice: bool, exam_word: &str, practice_word: &str) -> Element {
     let (class, icon, word) = if practice {
-        ("mode-badge practice", Icon::Book, practice_word)
+        ("mode-badge mode-practice", Icon::Book, practice_word)
     } else {
-        ("mode-badge exam", Icon::Lock, exam_word)
+        ("mode-badge mode-exam", Icon::Lock, exam_word)
     };
     rsx! {
         span { class: "{class}", Glyph { icon } "{word}" }

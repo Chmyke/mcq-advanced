@@ -107,10 +107,9 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 /* Who reads a field, on its label: the student in the correction, or nobody but the author. */
 .field-label { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; margin-top: .4rem; }
 .field-label label { margin-top: 0; }
-.pill { display: inline-flex; align-items: center; gap: .3rem; font-size: .78em; font-weight: 600; border-radius: 999px; padding: .1rem .55rem; }
-.pill .glyph { width: 1em; height: 1em; }
-.pill.seen { color: var(--accent); background: var(--accent-soft); }
-.pill.private { color: var(--muted); border: 1px solid var(--border); }
+/* Who reads a field, said quietly beside its name: the field stays what the eye finds. */
+.who-sees { font-size: .82em; font-weight: 400; color: var(--muted); }
+.who-sees .glyph { width: 1em; height: 1em; vertical-align: -.15em; }
 .answer-texts .field-label { margin-top: .2rem; }
 .answer-texts .field-label label { font-size: .82em; color: var(--muted); }
 .issues { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .3rem; }
@@ -224,10 +223,12 @@ table.marks button.sort:hover { color: var(--accent); }
 table.marks td.mark { font-weight: 700; }
 td.mark.ko, td.d.ko { color: var(--ko); } td.mark.part, td.d.part { color: var(--part); } td.mark.ok, td.d.ok { color: var(--ok); }
 p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: var(--ok); }
-/* A small coloured label: acquired, fragile, to relearn; a copy to look at. */
+/* A small coloured label: acquired, fragile, to relearn; extra time declared. */
 .pill { display: inline-flex; align-items: center; gap: .25rem; min-width: 1.6em; justify-content: center; padding: .05rem .5rem; border-radius: 999px; border: 1px solid currentColor; font-size: .85em; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pill.ok { color: var(--ok); } .pill.part { color: var(--part); } .pill.ko { color: var(--ko); }
-.pill.flag { padding: .05rem .3rem; }
+/* Under a name to look at closely: why, in a few words; the whole sentence on hover. */
+.flag-reason { display: block; margin-top: .1rem; font-size: .8em; font-weight: 400; color: var(--part); cursor: help; }
+.flag-reason .glyph { width: 1em; height: 1em; vertical-align: -.15em; }
 .pill.info { color: var(--accent); background: var(--accent-soft); }
 /* A report "unclear" from the students: a question mark, never the private flag. */
 .pill.report { color: var(--accent); }
@@ -368,3 +369,6 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
 .issue-code { font-family: inherit; }
 details.glossary { margin-top: .5rem; }
 details.glossary > summary { cursor: pointer; color: var(--muted); }
+/* The three lines on the teacher key: what for, how, why keep it. */
+.key-why { margin: .2rem 0 .8rem; padding-left: 1.1rem; }
+.key-why li { margin: .15rem 0; }

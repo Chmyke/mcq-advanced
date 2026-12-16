@@ -119,8 +119,6 @@ button[data-icon="tip"], .file[data-icon="tip"] { padding: .35rem .5rem; min-wid
   .exam-nav [data-icon] > .label { display: none; }
 }
 
-.fingerprint { border: 1px dashed var(--border); border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem; }
-.fingerprint strong { display: block; font-size: 1.3em; margin: .2em 0; }
 /* The opening screen names the package before its code: title (or sealed), mode, duration, file. */
 .cover { margin-bottom: 1rem; }
 .cover-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
@@ -130,8 +128,8 @@ button[data-icon="tip"], .file[data-icon="tip"] { padding: .35rem .5rem; min-wid
 /* A package's mode, the same pill everywhere: exam in amber with a lock, practice in blue with a book. */
 .mode-badge { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 700; letter-spacing: .06em; padding: .15rem .6rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .mode-badge .glyph { width: 1em; height: 1em; }
-.mode-badge.exam { color: var(--warn); background: var(--warn-bg); }
-.mode-badge.practice { color: var(--accent); background: var(--accent-soft); }
+.mode-badge.mode-exam { color: var(--warn); background: var(--warn-bg); }
+.mode-badge.mode-practice { color: var(--accent); background: var(--accent-soft); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; }
 .facts dt { font-weight: 600; text-transform: capitalize; }
 .facts dd { margin: 0; }

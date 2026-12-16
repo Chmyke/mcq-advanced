@@ -35,14 +35,15 @@ pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -
         }
     });
 
-    let ready = identity.read().as_ref().map(|i| i.public().fingerprint());
+    let ready = identity.read().is_some();
     rsx! {
         section { class: "card",
             h2 { "{t.identity}" }
-            p { class: "muted", "{t.identity_hint}" }
-            if let Some(fingerprint) = ready {
-                p { class: "notice", Glyph { icon: Icon::Check } " {t.identity_ready} " strong { class: "mono", "{fingerprint}" } }
-                p { class: "muted small-text", Glyph { icon: Icon::Info } " {t.fingerprint_hint}" }
+            ul { class: "muted key-why",
+                for (k, line) in t.identity_hint.iter().enumerate() { li { key: "{k}", "{line}" } }
+            }
+            if ready {
+                p { class: "notice", Glyph { icon: Icon::Check } " {t.identity_ready}" }
                 {unlocked_actions(identity, identity_file, kept, creating, created_file, t)}
                 if let Some(file) = created_file() {
                     div { class: "notice warn",

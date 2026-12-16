@@ -159,7 +159,7 @@ fn the_room_sheet_names_itself_and_its_mode() {
         html.contains("Fiche de salle : Sample paper: fruit and code (EXAMEN)"),
         "{html}"
     );
-    assert!(html.contains("mode-badge exam"), "{html}");
+    assert!(html.contains("mode-badge mode-exam"), "{html}");
     assert!(html.contains(&attr(FR.sheet_has_code)), "{html}");
     assert!(!html.contains("ZZZZ"), "{html}");
 }

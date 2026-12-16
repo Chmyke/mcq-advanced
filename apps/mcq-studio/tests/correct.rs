@@ -14,7 +14,7 @@ use mcq_model::{
 };
 use mcq_publish::{Mode, publish};
 use mcq_studio::correct::{
-    ReportAction, Sort, ViewState, mark_rows, question_rows, question_view, report_view,
+    ReportAction, Sort, ViewState, flag_reason, mark_rows, question_rows, question_view, report_view,
     sheet_view, sort_marks, sort_questions,
 };
 use mcq_studio::correction::{Correction, Effect, KeptPaper, Package, Refusal};
@@ -305,8 +305,8 @@ fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
         "one timeline per copy"
     );
     assert!(
-        html.contains("class=\"pill part flag\""),
-        "copies to look at are marked in the marks: {html}"
+        html.contains("class=\"flag-reason\""),
+        "copies to look at are marked in the marks, with why: {html}"
     );
     assert!(!html.contains("les meilleurs"), "{html}");
     assert!(!html.contains('\u{2014}'), "no long dash: {html}");
@@ -907,4 +907,49 @@ fn before_unlocking_correct_says_the_correction_is_kept_not_zero_copies() {
         "{paper}"
     );
     assert_eq!(locked_line(None, 0, c), None);
+}
+
+/// A copy to look at closely says why under its name: the other student of an identical pair,
+/// the times out of the window; extra time declared is no reason at all.
+#[test]
+fn a_flagged_copy_says_why() {
+    use mcq_analysis::Anomaly;
+    use mcq_model::TimeExtension;
+    let identical = Anomaly::Identical {
+        first: "Ana".into(),
+        second: "Bob".into(),
+        shared_wrong: 3,
+    };
+    assert_eq!(flag_reason(&identical, "Ana", EN.correction), "same answers as Bob");
+    assert_eq!(flag_reason(&identical, "Bob", FR.correction), "mêmes réponses que Ana");
+    let away = Anomaly::LeftWindow {
+        name: "Ana".into(),
+        times: 3,
+        seconds_away: 90,
+    };
+    assert_eq!(flag_reason(&away, "Ana", FR.correction), "3 sorties de la fenêtre");
+    let (paper, copies) = synthetic();
+    let mut report = analyse(&paper, synth::PAPER_ID, &copies);
+    let names: Vec<String> = report.students.iter().map(|s| s.name.clone()).collect();
+    report.anomalies = vec![
+        Anomaly::Identical {
+            first: names[0].clone(),
+            second: names[1].clone(),
+            shared_wrong: 3,
+        },
+        Anomaly::LeftWindow {
+            name: names[0].clone(),
+            times: 3,
+            seconds_away: 90,
+        },
+        Anomaly::ExtraTime {
+            name: names[2].clone(),
+            extension: TimeExtension::Third,
+        },
+    ];
+    let rows = mark_rows(&report);
+    let concerns = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.concerns.len());
+    assert_eq!(concerns(&names[0]), Some(2));
+    assert_eq!(concerns(&names[1]), Some(1));
+    assert_eq!(concerns(&names[2]), Some(0));
 }

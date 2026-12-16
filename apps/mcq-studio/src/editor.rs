@@ -427,12 +427,11 @@ fn to_top() {
     let _ = document::eval("setTimeout(() => window.scrollTo(0, 0), 0);");
 }
 
-/// The label of a field the student reads in the correction, with that said on it for good.
+/// The label of a field the student reads in the correction, with that said quietly after it.
 fn student_label(field: &str, name: &str, t: &Texts) -> Element {
     rsx! {
         div { class: "field-label",
-            label { r#for: "{field}", "{name}" }
-            span { class: "pill seen", Glyph { icon: Icon::Eye } "{t.student_sees}" }
+            label { r#for: "{field}", "{name}" span { class: "who-sees", ", {t.student_sees}" } }
         }
     }
 }
@@ -442,7 +441,7 @@ pub fn private_label(field: &str, name: &str, t: &Texts) -> Element {
     rsx! {
         div { class: "field-label",
             label { r#for: "{field}", "{name}" }
-            span { class: "pill private", Glyph { icon: Icon::Lock } "{t.private}" }
+            span { class: "who-sees", Glyph { icon: Icon::Lock } " {t.private}" }
         }
     }
 }

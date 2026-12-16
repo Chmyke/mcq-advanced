@@ -422,7 +422,6 @@ pub fn App() -> Element {
             let Some(package) = loaded.read().as_ref().map(Rc::clone) else {
                 return rsx! {};
             };
-            let fingerprint = package.header.teacher.fingerprint();
             let cover = render::package_cover(&package.cover, package.header.practice, t);
             let opening = package.header.opening;
             let code_label = if opening == OpeningKind::Passphrase {
@@ -487,11 +486,6 @@ pub fn App() -> Element {
                         });
                     },
                     {cover}
-                    div { class: "fingerprint",
-                        span { "{t.fingerprint}" }
-                        strong { class: "mono", "{fingerprint}" }
-                        p { class: "muted", "{t.fingerprint_hint}" }
-                    }
                     if package.header.practice { p { class: "notice", "{t.practice_notice}" } }
                     if !resume_names.is_empty() {
                         {render::resume_notice(opening, &resume_names, t, EventHandler::new(move |i: usize| {
