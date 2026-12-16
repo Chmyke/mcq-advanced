@@ -206,9 +206,23 @@ p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: va
 .histogram .from { color: var(--muted); text-align: left; }
 .reliability { display: flex; gap: .4rem; align-items: baseline; cursor: help; }
 .export-bar { justify-content: flex-start; align-items: center; margin-bottom: .5rem; }
+.export-bar .menu-list { min-width: min(26rem, 90vw); }
 .export-bar .menu-list button { text-align: left; white-space: normal; }
-/* The way back stays in view on a long page. */
-.back-bar { position: sticky; top: 4.2rem; z-index: 1; justify-content: flex-start; margin: .5rem 0; }
+/* The way back stays in view on a long page, clear of the tool bar whatever its height. */
+.back-bar { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0; }
+.back-bar button { box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+#correct-page { display: block; scroll-margin-top: 10rem; }
+.finding-group .table-scroll + .small-text, .card .table-scroll + .small-text { margin-top: .5rem; }
+/* A table cell stays a cell: flex on it broke its borders. */
+td.row-actions { display: table-cell; white-space: nowrap; }
+td.row-actions > * + * { margin-left: .35rem; }
+table.questions { min-width: 54rem; }
+table.questions tbody th { font-weight: 400; min-width: 12rem; }
+table.questions td:nth-child(6) { min-width: 9rem; }
+.question-page h2 { margin-top: 1.2rem; }
+table.marks td.num:has(.meter) { white-space: nowrap; }
+.meter { width: 3rem; }
+table.marks td.d { min-width: 7.5rem; font-variant-numeric: tabular-nums; }
 .question-page .class-answers li { grid-template-columns: 1.5rem minmax(0, 1fr) minmax(4rem, 12rem) 6.5rem; }
 .mistake-number { margin: 0; }
 .mistake { border-top: 1px solid var(--border); padding-top: .6rem; margin-top: .8rem; }
@@ -237,7 +251,6 @@ details.advanced > summary { cursor: pointer; color: var(--muted); }
   .write { grid-template-columns: 1fr; }
   .question-list { position: static; max-height: 40vh; }
   .theme-row, .two-columns, .code-meta { grid-template-columns: 1fr; }
-  .back-bar { top: 2rem; }
 }
 
 @media (max-width: 40rem) {

@@ -755,6 +755,7 @@ fn decisions_view(
     report: &Report,
     paper: &Paper,
     before: &[(String, f64)],
+    titled: bool,
     c: &'static CorrectTexts,
     lang: Lang,
     on_action: EventHandler<ReportAction>,
@@ -763,7 +764,7 @@ fn decisions_view(
     rsx! {
         if !decisions.is_empty() {
             div { class: "decisions", role: "status",
-                h3 { "{c.decisions_title}" }
+                if titled { h3 { "{c.decisions_title}" } }
                 ul {
                     for (question, line) in decisions {
                         li { key: "{question}", class: "decision", {sentence_view(line)} " "
@@ -1051,7 +1052,7 @@ pub fn report_view(
         }
         section { class: "card finding-group",
             h2 { "{numbered[2]}" }
-            {decisions_view(report, paper, &view.before, c, lang, on_action)}
+            {decisions_view(report, paper, &view.before, true, c, lang, on_action)}
             if review.is_empty() { p { class: "ok-note", "{c.review_none}" } }
             ul {
                 for (k, (line, question, hint)) in review.into_iter().enumerate() {
@@ -1067,7 +1068,7 @@ pub fn report_view(
                 table { class: "marks questions",
                     thead { tr {
                         for (k, col) in c.questions_columns.iter().enumerate() {
-                            {sort_header(col, k, view.questions, !matches!(k, 1 | 5), c, sort_questions_by)}
+                            {sort_header(col, k, view.questions, !matches!(k, 1 | 5 | 6), c, sort_questions_by)}
                         }
                         th { scope: "col", span { class: "sr-only", "{c.open_question}" } }
                     } }
@@ -1085,7 +1086,7 @@ pub fn report_view(
                                         " ({share} %)"
                                     }
                                 }
-                                td { class: "num d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
+                                td { class: "d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
                                 td { class: "num",
                                     if row.reported > 0 { span { class: "pill part", Glyph { icon: Icon::Flag } " {row.reported}" } }
                                 }
@@ -1310,7 +1311,7 @@ pub fn question_view(
                 }
             }
             h2 { "{c.decide_title}" }
-            {decisions_view(&mine, paper, &decided, c, lang, on_action)}
+            {decisions_view(&mine, paper, &decided, false, c, lang, on_action)}
             p { class: "muted", "{c.decide_hint}" }
             div { class: "actions key-choices",
                 if !neutralized {
@@ -1525,7 +1526,8 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                 .iter()
                 .filter_map(|id| q.option(id))
                 .map(|o| {
-                    let wrong = !o.is_correct && !m.accepted.contains(&o.id);
+                    // A key in doubt says nothing of right or wrong: the student asks in class.
+                    let wrong = !m.key_in_doubt && !o.is_correct && !m.accepted.contains(&o.id);
                     (
                         markdown::inline(&o.text, &formulas),
                         if wrong { c.sheet_extra } else { "" },
@@ -1537,7 +1539,7 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                     )
                 })
                 .collect();
-            if !m.chosen.is_empty() && q.is_multiple() {
+            if !m.chosen.is_empty() && q.is_multiple() && !m.key_in_doubt {
                 chosen.extend(
                     q.options
                         .iter()
@@ -1823,10 +1825,18 @@ pub fn CorrectSpace(
         download_text(name, &text);
         message.set(Some(fill(c.downloaded, &[("name", name.to_string())])));
     };
+    // A page in place of the results opens at its top, under the loading card.
+    let mut open = move |next: Page| {
+        page.set(next);
+        spawn(async move {
+            platform::next_frame().await;
+            platform::scroll_into_view("correct-page");
+        });
+    };
     let on_action = EventHandler::new(move |action: ReportAction| match action {
-        ReportAction::Sheet(copy_id) => page.set(Page::Sheet(copy_id)),
-        ReportAction::Timeline(copy_id) => page.set(Page::Timeline(copy_id)),
-        ReportAction::Question(id) => page.set(Page::Question(id)),
+        ReportAction::Sheet(copy_id) => open(Page::Sheet(copy_id)),
+        ReportAction::Timeline(copy_id) => open(Page::Timeline(copy_id)),
+        ReportAction::Question(id) => open(Page::Question(id)),
         ReportAction::Edit(id) => {
             let mut s = studio.write();
             if s.project.paper.question(&id).is_some() {
@@ -1849,7 +1859,10 @@ pub fn CorrectSpace(
             });
         }
     });
+    // The way back floats at the bottom of the window: always in view, whatever the length of
+    // the page and the height of the tool bar.
     let back = rsx! {
+        span { id: "correct-page" }
         div { class: "actions back-bar",
             IconButton { class: "primary", icon: Icon::ArrowLeft, label: c.back, tip: c.tip_back, shown: true, onclick: move |_| page.set(Page::Results) }
         }
