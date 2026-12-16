@@ -355,14 +355,14 @@ fn guess_advice_follows_expected_value() {
     let mut p = paper(40, 4);
     assert_eq!(guess_advice(&p), GuessAdvice::GuessingIsFree);
     p.unanswered_penalty = 0.25;
-    assert_eq!(guess_advice(&p), GuessAdvice::AnswerEverything);
+    assert_eq!(guess_advice(&p), GuessAdvice::GuessingIsFree);
     p.unanswered_penalty = 0.0;
     p.penalty = 1.0 / 3.0;
-    assert_eq!(guess_advice(&p), GuessAdvice::AnswerEverything);
+    assert_eq!(guess_advice(&p), GuessAdvice::Even);
     p.penalty = 0.5;
-    assert_eq!(guess_advice(&p), GuessAdvice::TickOnlyWhenYouHaveAnIdea);
+    assert_eq!(guess_advice(&p), GuessAdvice::Worse);
     p.unanswered_penalty = 0.05;
-    assert_eq!(guess_advice(&p), GuessAdvice::AnswerWhenYouHaveAnIdea);
+    assert_eq!(guess_advice(&p), GuessAdvice::Worse);
     p.unanswered_penalty = 0.25;
-    assert_eq!(guess_advice(&p), GuessAdvice::AnswerEverything);
+    assert_eq!(guess_advice(&p), GuessAdvice::Better);
 }

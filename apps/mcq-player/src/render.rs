@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use dioxus::prelude::*;
 use mcq_crypto::{OpeningKind, PackageHeader};
 use mcq_engine::{PaceGauge, Session, SessionItem, TickGap, TimeStatus, format_duration};
-use mcq_model::{Block, CodeBlock, CodeTokens, MediaKind, Paper, Question, Scoring, TimeExtension};
+use mcq_model::{Block, CodeBlock, CodeTokens, MediaKind, Paper, Question, TimeExtension};
 
 use mcq_format::binary::{CODE_TOKENS_FILE, decode_code_tokens};
 use mcq_math::{FORMULAS_FILE, Formulas};
@@ -933,62 +933,15 @@ pub fn extension_line(extension: TimeExtension, limit: u32, t: &Texts) -> Option
     ))
 }
 
-/// The scoring in question points, one sentence a rule: what a question is worth, what several
-/// boxes earn, what a wrong answer and a blank take off, the mark brought to 20.
+/// The scoring, one sentence a rule, as the Studio and the printed paper say it: what a question
+/// is worth and weighs out of 20, what several boxes earn, what a wrong answer and a blank take off.
 pub fn scoring_text(paper: &Paper, t: &Texts) -> String {
-    let mut parts = vec![t.scoring_points.to_string()];
-    if paper.questions.iter().any(Question::is_multiple) {
-        parts.push(
-            match paper.scoring {
-                Scoring::AllOrNothing => t.scoring_all_or_nothing,
-                Scoring::Partial => t.scoring_partial,
-            }
-            .to_string(),
-        );
-    }
-    let cost = |template: &str, free: &str, value: f32| {
-        if value == 0.0 {
-            free.to_string()
-        } else {
-            crate::texts::fill(
-                template,
-                &[
-                    ("p", points(value, t)),
-                    ("unit", point_unit(value, t).to_string()),
-                ],
-            )
-        }
-    };
-    parts.push(cost(t.wrong_costs_points, t.wrong_free, paper.penalty));
-    parts.push(cost(
-        t.blank_costs_points,
-        t.blank_free,
-        paper.unanswered_penalty,
-    ));
-    parts.push(t.on_20.to_string());
-    parts.join(" ")
+    mcq_grade::scheme::describe(&mcq_grade::scheme::scheme(paper), t.rules).join(" ")
 }
 
-/// What to do when unsure, true to the scoring just read: a blind guess against a blank, on
-/// average, over the most options a question offers. "Answer everything" only when it pays.
+/// What to do when unsure, true to the scoring on every question: a blind guess against a blank.
 pub fn guess_text(paper: &Paper, t: &Texts) -> &'static str {
-    let (wrong, blank) = (paper.penalty, paper.unanswered_penalty);
-    if wrong == 0.0 {
-        return t.advice_free;
-    }
-    let n = paper.max_option_count().max(2) as f32;
-    let guess = (1.0 - (n - 1.0) * wrong) / n;
-    // The tolerance keeps 1/3 with four options even despite float rounding.
-    let margin = guess + blank;
-    if margin > 0.002 {
-        t.advice_better
-    } else if margin >= -0.002 {
-        t.advice_even
-    } else if blank > 0.0 {
-        t.advice_with_idea
-    } else {
-        t.advice_tick_only
-    }
+    mcq_grade::scheme::advice(mcq_grade::guess_advice(paper), t.rules)
 }
 
 /// The student's declared extra time on the intro screen.

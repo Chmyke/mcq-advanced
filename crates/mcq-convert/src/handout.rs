@@ -9,24 +9,19 @@
 
 use std::fmt::Write as _;
 
-use mcq_model::{AnswerOption, Block, Paper, Question, Scoring};
+use mcq_grade::scheme;
+use mcq_model::{AnswerOption, Block, Paper, Question};
 
 struct Labels {
     generated: &'static str,
     questions: &'static str,
     single: &'static str,
     some_multiple: &'static str,
-    partial: &'static str,
     duration: &'static str,
-    unanswered: &'static str,
-    wrong: &'static str,
-    point: &'static str,
-    points: &'static str,
     themes: &'static str,
     question: &'static str,
     several: &'static str,
     to_tick: &'static str,
-    decimal: char,
 }
 
 const EN: Labels = Labels {
@@ -34,17 +29,11 @@ const EN: Labels = Labels {
     questions: "questions",
     single: "one correct answer per question.",
     some_multiple: "some questions have several correct answers.",
-    partial: "Each correct box ticked earns part of the point.",
     duration: "Duration: {} min.",
-    unanswered: "A question left blank costs {}.",
-    wrong: "A wrong answer costs {}.",
-    point: "point",
-    points: "points",
     themes: "Themes:",
     question: "Question",
     several: "Several answers possible",
     to_tick: "to tick",
-    decimal: '.',
 };
 
 const FR: Labels = Labels {
@@ -52,17 +41,11 @@ const FR: Labels = Labels {
     questions: "questions",
     single: "une seule bonne réponse par question.",
     some_multiple: "certaines questions ont plusieurs bonnes réponses.",
-    partial: "Chaque bonne case cochée rapporte une part du point.",
     duration: "Durée : {} min.",
-    unanswered: "Une question laissée sans réponse coûte {}.",
-    wrong: "Une mauvaise réponse coûte {}.",
-    point: "point",
-    points: "points",
     themes: "Thèmes :",
     question: "Question",
     several: "Plusieurs réponses possibles",
     to_tick: "à cocher",
-    decimal: ',',
 };
 
 const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -118,7 +101,7 @@ pub fn handout(paper: &Paper) -> String {
 }
 
 /// The rules of the paper in its language (French or English), one sentence each: questions and
-/// answers, partial credit, duration, penalties. The handout and the printed paper start with
+/// answers, duration, then the scoring and the advice on guessing. The handout and the printed paper start with
 /// them.
 pub fn rules(paper: &Paper) -> Vec<String> {
     let labels = labels(paper);
@@ -134,9 +117,6 @@ pub fn rules(paper: &Paper) -> Vec<String> {
             labels.single
         }
     )];
-    if multiple && paper.scoring == Scoring::Partial {
-        rules.push(labels.partial.to_string());
-    }
     if paper.duration_minutes > 0 {
         rules.push(
             labels
@@ -144,16 +124,10 @@ pub fn rules(paper: &Paper) -> Vec<String> {
                 .replace("{}", &paper.duration_minutes.to_string()),
         );
     }
-    if paper.unanswered_penalty > 0.0 {
-        rules.push(
-            labels
-                .unanswered
-                .replace("{}", &points(paper.unanswered_penalty, labels)),
-        );
-    }
-    if paper.penalty > 0.0 {
-        rules.push(labels.wrong.replace("{}", &points(paper.penalty, labels)));
-    }
+    // The scoring in the sentences the student's intro and the Studio's settings use.
+    let lang = mcq_grade::texts::Lang::of_tag(&paper.lang);
+    rules.extend(scheme::describe(&scheme::scheme(paper), lang));
+    rules.push(scheme::advice(mcq_grade::guess_advice(paper), lang).to_string());
     rules
 }
 
@@ -176,16 +150,6 @@ fn in_theme_order(paper: &Paper) -> Vec<&Question> {
         ordered.extend(paper.questions.iter().filter(|q| q.theme_id == theme.id));
     }
     ordered
-}
-
-fn points(value: f32, labels: &Labels) -> String {
-    let unit = if value > 1.0 {
-        labels.points
-    } else {
-        labels.point
-    };
-    let number = value.to_string().replace('.', &labels.decimal.to_string());
-    format!("{number} {unit}")
 }
 
 fn write_question(out: &mut String, question: &Question, show_count: bool, labels: &Labels) {

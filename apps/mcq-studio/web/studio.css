@@ -134,6 +134,7 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .issue.error .issue-level { color: var(--ko); }
 .issue-setting { margin-left: .6rem; padding: 0; }
 .scoring-sentence { margin: .6rem 0 0; }
+.penalty-row { display: flex; align-items: center; gap: .6rem; }
 .menu-list .menu-separated { border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; }
 .issue-code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; color: var(--muted); }
 .ok-note { color: var(--ok); }

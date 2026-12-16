@@ -3,7 +3,11 @@
 //! INVARIANTS: grading works on option ids, never on display positions;
 //!             time never changes the mark; the success rate is never negative.
 
+pub mod scheme;
+pub mod texts;
+
 pub use mcq_model::Answer;
+pub use scheme::{GuessAdvice, Scheme, guess_advice};
 use mcq_model::{Paper, Question, Scoring, TimeExtension};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,39 +253,4 @@ fn theme_slot<'a>(themes: &'a mut Vec<ThemeResult>, theme_id: &str) -> &'a mut T
         }
     };
     &mut themes[index]
-}
-
-/// What a student should do when unsure, given the penalties.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GuessAdvice {
-    /// No penalty at all: guessing costs nothing.
-    GuessingIsFree,
-    /// A blind guess is worth at least as much as a blank.
-    AnswerEverything,
-    /// Blanks cost something, blind guesses cost more: answer with any idea.
-    AnswerWhenYouHaveAnIdea,
-    /// Blanks are free, blind guesses cost: tick only with an idea.
-    TickOnlyWhenYouHaveAnIdea,
-}
-
-/// Compares the expected value of a blind guess with the cost of a blank.
-pub fn guess_advice(paper: &Paper) -> GuessAdvice {
-    let wrong = paper.penalty;
-    let blank = paper.unanswered_penalty;
-    if wrong == 0.0 && blank == 0.0 {
-        return GuessAdvice::GuessingIsFree;
-    }
-    if wrong == 0.0 {
-        return GuessAdvice::AnswerEverything;
-    }
-    let n = paper.max_option_count() as f32;
-    let blind_guess = (1.0 - (n - 1.0) * wrong) / n;
-    // The tolerance keeps 1/3 with four options neutral despite float rounding.
-    if blind_guess >= -blank - 0.002 {
-        GuessAdvice::AnswerEverything
-    } else if blank > 0.0 {
-        GuessAdvice::AnswerWhenYouHaveAnIdea
-    } else {
-        GuessAdvice::TickOnlyWhenYouHaveAnIdea
-    }
 }

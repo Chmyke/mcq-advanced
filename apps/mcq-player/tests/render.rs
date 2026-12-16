@@ -187,8 +187,8 @@ fn intro_explains_time_scoring_and_guessing() {
     });
     assert!(html.contains("10 min"), "{html}");
     assert!(
-        html.contains("Chaque question vaut 1 point.")
-            && html.contains("Une réponse fausse retire 0,25 point."),
+        html.contains("Chaque question vaut 1\u{a0}point")
+            && html.contains("Une réponse fausse retire 0,25 point, soit 1,67 / 20."),
         "{html}"
     );
     assert!(html.contains("Commencer"), "{html}");
@@ -1233,30 +1233,39 @@ fn points_read_as_question_points() {
     assert_eq!(render::point_unit(1.5, Lang::En.texts()), "points");
 }
 
-/// "Answer everything" only when a blind guess pays on average (S3-11).
+/// "Answer everything" only when a blind guess pays on average (S3-11), and the scoring read
+/// in the same sentences as the Studio's and the printed paper's (V1-06).
 #[test]
 fn the_guessing_advice_follows_the_scoring() {
+    use mcq_grade::scheme::{advice, describe, scheme};
+    use mcq_grade::{GuessAdvice, texts::Lang as Rules};
     let fr = Lang::Fr.texts();
     let mut paper = opened().paper;
     paper.penalty = 0.0;
-    assert_eq!(render::guess_text(&paper, fr), fr.advice_free);
-    // With n options, a guess earns 1/n and costs (n - 1)/n of the penalty: even at 1/(n - 1).
-    let n = paper.max_option_count() as f32;
-    paper.penalty = 0.5 / (n - 1.0);
+    assert_eq!(
+        render::guess_text(&paper, fr),
+        advice(GuessAdvice::GuessingIsFree, Rules::Fr)
+    );
+    paper.penalty = 5.0;
     paper.unanswered_penalty = 0.0;
-    assert_eq!(render::guess_text(&paper, fr), fr.advice_better);
-    paper.penalty = 1.0 / (n - 1.0);
-    assert_eq!(render::guess_text(&paper, fr), fr.advice_even);
+    assert_eq!(
+        render::guess_text(&paper, fr),
+        advice(GuessAdvice::Worse, Rules::Fr)
+    );
     paper.penalty = 1.0;
-    assert_eq!(render::guess_text(&paper, fr), fr.advice_tick_only);
     paper.unanswered_penalty = 0.25;
-    assert_eq!(render::guess_text(&paper, fr), fr.advice_with_idea);
+    assert_eq!(
+        render::guess_text(&paper, fr),
+        advice(mcq_grade::guess_advice(&paper), Rules::Fr)
+    );
     let scoring = render::scoring_text(&paper, fr);
+    assert_eq!(scoring, describe(&scheme(&paper), Rules::Fr).join(" "));
     assert!(
-        scoring.contains("Une réponse fausse retire 1 point."),
+        scoring.contains("Une réponse fausse retire 1 point, soit "),
         "{scoring}"
     );
     assert!(scoring.contains("0,25 point"), "{scoring}");
+    assert!(!scoring.contains("ramenée sur 20."), "{scoring}");
 }
 
 /// The extra time declared stays in sight during the exam (S2-13).

@@ -3227,6 +3227,7 @@ version = "0.4.0"
 dependencies = [
  "mcq-edit",
  "mcq-format",
+ "mcq-grade",
  "mcq-highlight",
  "mcq-lint",
  "mcq-math",

@@ -8,6 +8,8 @@ use mcq_player::icon::{Glyph, Icon, IconButton};
 use crate::editor::{ANSWER_COUNT_FIELD, issue_list, private_label};
 use crate::state::{self, Studio};
 use crate::texts::{Lang, Texts, fill};
+use mcq_grade::scheme;
+use mcq_grade::texts::Lang as RulesLang;
 
 /// `0,25` and `0.25` both read as a quarter; anything else as zero.
 fn number(text: &str) -> f32 {
@@ -57,58 +59,28 @@ fn offer_language(languages: &mut Vec<String>, tag: &str, offered: bool) {
     }
 }
 
-/// Up to two decimals, without trailing zeros, with the language's decimal separator:
-/// `0.625` reads `0,63` in French.
-fn decimal(value: f32, lang: Lang) -> String {
-    // Halves round up, as a teacher rounds: 0.625 is 0.63, not the 0.62 of a tie to even.
-    let text = format!("{:.2}", (value * 100.0).round() / 100.0);
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    match lang {
-        Lang::Fr => text.replace('.', ","),
-        Lang::En => text.to_string(),
+/// The scoring's language: the Studio's own, as the teacher reads the students' sentences.
+fn rules_lang(t: &Texts) -> RulesLang {
+    match t.lang {
+        Lang::Fr => RulesLang::Fr,
+        Lang::En => RulesLang::En,
     }
 }
 
-/// What the scoring settings mean for the mark out of 20, as the teacher sets them: what a
-/// question is worth, how a question with several answers counts, what a mistake and a blank
-/// cost. The penalties are in points of a question, as typed, and out of 20, as the mark reads.
+/// What the scoring settings mean for the mark out of 20, in the very sentences the students
+/// read on their intro and on the printed paper, with the advice on guessing.
 pub fn scoring_sentence(paper: &Paper, t: &Texts) -> String {
-    let n = paper.questions.len();
-    let scale = 20.0 / n.max(1) as f32;
-    let mut parts = Vec::new();
-    if n > 0 {
-        parts.push(fill(
-            t.scoring_value,
-            &[("n", n.to_string()), ("value", decimal(scale, t.lang))],
-        ));
-    }
-    parts.push(
-        match paper.scoring {
-            Scoring::AllOrNothing => t.scoring_rule_all,
-            Scoring::Partial => t.scoring_rule_partial,
-        }
-        .to_string(),
-    );
-    let cost = |points: f32, costs: &str, free: &str| {
-        if points > 0.0 {
-            fill(
-                costs,
-                &[
-                    ("p", decimal(points, t.lang)),
-                    ("p20", decimal(points * scale, t.lang)),
-                ],
-            )
-        } else {
-            free.to_string()
-        }
-    };
-    parts.push(cost(paper.penalty, t.scoring_wrong, t.scoring_wrong_free));
-    parts.push(cost(
-        paper.unanswered_penalty,
-        t.scoring_blank,
-        t.scoring_blank_free,
-    ));
+    let lang = rules_lang(t);
+    let mut parts = scheme::describe(&scheme::scheme(paper), lang);
+    parts.push(scheme::advice(mcq_grade::guess_advice(paper), lang).to_string());
     parts.join(" ")
+}
+
+/// "= 0,83 / 20" beside a penalty field: what the points typed weigh in the mark.
+fn on_20(points: f32, paper: &Paper, t: &Texts) -> String {
+    let lang = rules_lang(t);
+    let weight = scheme::scheme(paper).question_on_20;
+    format!("= {} / 20", scheme::decimal(points * weight, lang))
 }
 
 pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element {
@@ -128,6 +100,8 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
         .collect();
     let partial = paper.scoring == Scoring::Partial;
     let scoring = scoring_sentence(paper, t);
+    let wrong_20 = on_20(paper.penalty, paper, t);
+    let blank_20 = on_20(paper.unanswered_penalty, paper, t);
     rsx! {
         div { class: "settings",
             fieldset { class: "card",
@@ -184,13 +158,22 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
                     button { "aria-pressed": "{partial}", onclick: move |_| studio.write().edit_paper(|p| p.scoring = Scoring::Partial), "{t.scoring_partial}" }
                 }
                 label { r#for: "p-penalty", "{t.penalty}" }
-                input { id: "p-penalty", r#type: "number", min: "0", step: "0.05", class: "short", value: "{paper.penalty}",
-                    onchange: move |e| studio.write().edit_paper(|p| p.penalty = number(&e.value())) }
+                div { class: "penalty-row",
+                    input { id: "p-penalty", r#type: "number", min: "0", step: "0.05", class: "short", value: "{paper.penalty}",
+                        onchange: move |e| studio.write().edit_paper(|p| p.penalty = number(&e.value())) }
+                    span { class: "muted", "{wrong_20}" }
+                }
                 label { r#for: "p-blank", "{t.unanswered_penalty}" }
-                input { id: "p-blank", r#type: "number", min: "0", step: "0.05", class: "short", value: "{paper.unanswered_penalty}",
-                    onchange: move |e| studio.write().edit_paper(|p| p.unanswered_penalty = number(&e.value())) }
-                // What the settings mean for the mark, in sentences, as they change.
-                p { class: "muted scoring-sentence", role: "status", "{scoring}" }
+                div { class: "penalty-row",
+                    input { id: "p-blank", r#type: "number", min: "0", step: "0.05", class: "short", value: "{paper.unanswered_penalty}",
+                        onchange: move |e| studio.write().edit_paper(|p| p.unanswered_penalty = number(&e.value())) }
+                    span { class: "muted", "{blank_20}" }
+                }
+                // What the settings mean for the mark, in the students' own sentences, as they change.
+                p { class: "muted scoring-sentence", role: "status",
+                    strong { "{t.scoring_students_read} " }
+                    "{scoring}"
+                }
             }
             fieldset { class: "card",
                 legend { "{t.settings_exam}" }
@@ -260,41 +243,32 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
 
 #[cfg(test)]
 mod tests {
-    use super::{endonym, language_choices, number, offer_language, scoring_sentence};
+    use super::{endonym, language_choices, number, offer_language, on_20, scoring_sentence};
     use crate::texts::{EN, FR};
     use mcq_model::{Paper, Question, Scoring};
 
     #[test]
-    fn the_scoring_reads_as_sentences_out_of_20() {
+    fn the_scoring_reads_as_the_students_read_it() {
         let mut paper = Paper::new();
         paper.questions = vec![Question::default(); 8];
         paper.penalty = 0.25;
         let fr = scoring_sentence(&paper, &FR);
+        assert!(fr.contains("pèse 2,5 / 20"), "{fr}");
         assert!(
-            fr.contains("Avec 8 questions, chacune vaut 2,5 / 20."),
+            fr.contains("Une réponse fausse retire 0,25 point, soit 0,63 / 20."),
             "{fr}"
         );
-        assert!(fr.contains("Tout ou rien"), "{fr}");
-        assert!(
-            fr.contains("Une réponse fausse coûte 0,25 point de question, soit 0,63 / 20."),
-            "{fr}"
-        );
-        assert!(
-            fr.contains("Une question sans réponse ne coûte rien."),
-            "{fr}"
-        );
+        assert!(fr.contains("Une question sans réponse vaut 0."), "{fr}");
+        assert_eq!(on_20(0.25, &paper, &FR), "= 0,63 / 20");
         paper.scoring = Scoring::Partial;
         paper.penalty = 0.0;
         paper.unanswered_penalty = 0.5;
         paper.questions.truncate(1);
         let en = scoring_sentence(&paper, &EN);
-        assert!(
-            en.contains("With 1 question, each is worth 20 / 20."),
-            "{en}"
-        );
-        assert!(en.contains("Partial credit"), "{en}");
-        assert!(en.contains("A wrong answer costs nothing."), "{en}");
+        assert!(en.contains("one question weighs 20 / 20"), "{en}");
+        assert!(en.contains("A wrong answer is worth 0"), "{en}");
         assert!(en.contains("that is 10 / 20."), "{en}");
+        assert!(en.contains("answer every question"), "{en}");
     }
 
     #[test]

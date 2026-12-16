@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 mcq-model.workspace = true
+mcq-grade.workspace = true
 mcq-format.workspace = true
 mcq-edit.workspace = true
 mcq-math.workspace = true

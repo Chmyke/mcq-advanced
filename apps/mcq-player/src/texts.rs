@@ -69,6 +69,8 @@ pub fn interface_for(paper_lang: &str, offered: &[String], asked: Lang) -> (Lang
 pub struct Texts {
     /// Decimal separator of numbers shown to the student.
     pub decimal: &'static str,
+    /// The language of the scoring's sentences, shared with the Studio and the printed paper.
+    pub rules: mcq_grade::texts::Lang,
     pub app_tagline: &'static str,
     pub open_file: &'static str,
     pub open_hint: &'static str,
@@ -90,15 +92,7 @@ pub struct Texts {
     pub no_limit: &'static str,
     pub minutes: &'static str,
     pub scoring: &'static str,
-    pub scoring_all_or_nothing: &'static str,
-    pub scoring_partial: &'static str,
-    pub wrong_costs: &'static str,
-    pub blank_costs: &'static str,
     pub no_penalty: &'static str,
-    pub advice_free: &'static str,
-    pub advice_everything: &'static str,
-    pub advice_with_idea: &'static str,
-    pub advice_tick_only: &'static str,
     pub time_never_blocks: &'static str,
     pub extra_time: &'static str,
     /// One per `TimeExtension::ALL`, in that order.
@@ -379,19 +373,6 @@ pub struct Texts {
     pub sheet_print: &'static str,
     pub sheet_back: &'static str,
     pub sheet_download: &'static str,
-    /// The intro's scoring, first sentence.
-    pub scoring_points: &'static str,
-    /// `{p}` points, `{unit}`.
-    pub wrong_costs_points: &'static str,
-    pub wrong_free: &'static str,
-    /// `{p}` points, `{unit}`.
-    pub blank_costs_points: &'static str,
-    pub blank_free: &'static str,
-    pub on_20: &'static str,
-    /// Penalties, yet a blind guess beats a blank on average.
-    pub advice_better: &'static str,
-    /// A blind guess is worth a blank on average.
-    pub advice_even: &'static str,
 }
 
 /// Fills `{name}` placeholders.
@@ -405,6 +386,7 @@ pub fn fill(template: &str, values: &[(&str, String)]) -> String {
 
 pub static EN: Texts = Texts {
     decimal: ".",
+    rules: mcq_grade::texts::Lang::En,
     app_tagline: "Take a multiple-choice paper. Nothing leaves this device until you save your copy.",
     open_file: "Open a paper",
     open_hint: "A .mcqpack file sent by your teacher.",
@@ -426,15 +408,7 @@ pub static EN: Texts = Texts {
     no_limit: "no time limit",
     minutes: "min",
     scoring: "Scoring",
-    scoring_all_or_nothing: "A multiple-answer question earns its point only when exactly the right boxes are ticked.",
-    scoring_partial: "Multiple-answer question: each right box earns a share of the point, each wrong box takes as much off; a question that earns nothing counts as wrong.",
-    wrong_costs: "A wrong answer costs",
-    blank_costs: "A blank costs",
     no_penalty: "Wrong answers and blanks cost nothing.",
-    advice_free: "A wrong answer costs nothing: answer every question.",
-    advice_everything: "On average a blind guess costs no more than a blank: answer everything.",
-    advice_with_idea: "Answer whenever you have an idea; leave blank only if you have none.",
-    advice_tick_only: "Tick only when you have an idea: blind guesses cost points on average.",
     time_never_blocks: "Time never closes your paper: running over is only written on your copy.",
     extra_time: "Extra time",
     extra_time_choices: [
@@ -651,18 +625,11 @@ pub static EN: Texts = Texts {
     sheet_print: "Print or save as PDF",
     sheet_back: "Back to the correction",
     sheet_download: "Download the sheet (web page)",
-    scoring_points: "Each question is worth 1 point.",
-    wrong_costs_points: "A wrong answer takes off {p} {unit}.",
-    wrong_free: "A wrong answer takes nothing off.",
-    blank_costs_points: "A question left blank takes off {p} {unit}.",
-    blank_free: "A question left blank is worth 0.",
-    on_20: "The mark is brought to 20.",
-    advice_better: "Even at random, answering earns more than a blank on average: answer everything.",
-    advice_even: "At random, answering earns on average neither more nor less than a blank: answer when you have an idea.",
 };
 
 pub static FR: Texts = Texts {
     decimal: ",",
+    rules: mcq_grade::texts::Lang::Fr,
     app_tagline: "Passez un QCM. Rien ne quitte cet appareil tant que vous n'enregistrez pas votre copie.",
     open_file: "Ouvrir un sujet",
     open_hint: "Un fichier .mcqpack envoyé par votre enseignant.",
@@ -684,15 +651,7 @@ pub static FR: Texts = Texts {
     no_limit: "sans limite",
     minutes: "min",
     scoring: "Barème",
-    scoring_all_or_nothing: "Une question à plusieurs réponses ne rapporte son point que si exactement les bonnes cases sont cochées.",
-    scoring_partial: "Question à plusieurs réponses\u{a0}: chaque bonne case rapporte une part du point, chaque mauvaise case en retire autant\u{202f}; une question qui ne rapporte rien compte comme fausse.",
-    wrong_costs: "Une réponse fausse coûte",
-    blank_costs: "Une absence de réponse coûte",
     no_penalty: "Ni les réponses fausses ni les blancs ne coûtent de point.",
-    advice_free: "Une réponse fausse ne coûte rien\u{a0}: répondez à toutes les questions.",
-    advice_everything: "En moyenne, un hasard ne coûte pas plus qu'un blanc\u{a0}: répondez à tout.",
-    advice_with_idea: "Répondez dès que vous avez une idée\u{202f}; ne laissez blanc que sans aucune idée.",
-    advice_tick_only: "Ne cochez que si vous avez une idée\u{a0}: le hasard coûte des points en moyenne.",
     time_never_blocks: "Le temps ne ferme jamais votre copie\u{a0}: un dépassement est seulement noté dessus.",
     extra_time: "Temps majoré",
     extra_time_choices: [
@@ -909,12 +868,4 @@ pub static FR: Texts = Texts {
     sheet_print: "Imprimer ou enregistrer en PDF",
     sheet_back: "Retour à la correction",
     sheet_download: "Télécharger la fiche (page web)",
-    scoring_points: "Chaque question vaut 1 point.",
-    wrong_costs_points: "Une réponse fausse retire {p} {unit}.",
-    wrong_free: "Une réponse fausse ne retire rien.",
-    blank_costs_points: "Une question sans réponse retire {p} {unit}.",
-    blank_free: "Une question sans réponse vaut 0.",
-    on_20: "Note ramenée sur 20.",
-    advice_better: "Même au hasard, répondre rapporte en moyenne plus que laisser vide\u{a0}: répondez à tout.",
-    advice_even: "Au hasard, répondre ne rapporte en moyenne ni plus ni moins que laisser vide\u{a0}: répondez quand vous avez une idée.",
 };
