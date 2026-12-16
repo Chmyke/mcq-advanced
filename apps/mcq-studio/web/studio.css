@@ -119,6 +119,10 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .class-bar { height: .6rem; border-radius: .3rem; background: linear-gradient(to right, var(--muted) var(--share), var(--border) var(--share)); }
 .class-bar.correct { background: linear-gradient(to right, var(--ok) var(--share), var(--border) var(--share)); }
 .class-figure { font-variant-numeric: tabular-nums; text-align: right; }
+/* The right answer: its bar green, a tick and words under the figure, never colour alone. */
+.class-right { grid-column: 2 / 5; color: var(--ok); font-weight: 600; font-size: .9em; display: inline-flex; align-items: center; gap: .3rem; }
+.class-answers li.class-blank { color: var(--muted); }
+.class-bar.blank { background: linear-gradient(to right, var(--muted) var(--share), var(--border) var(--share)); opacity: .7; }
 .class-answers li > .class-figure.muted { grid-column: 3 / 5; text-align: left; }
 .issue { border-left: 4px solid var(--border); padding: .3rem .6rem; background: var(--bg); border-radius: 0 6px 6px 0; font-size: .92em; }
 .issue.error { border-left-color: var(--ko); } .issue.warning { border-left-color: var(--part); } .issue.info { border-left-color: var(--border); }
@@ -194,8 +198,8 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .room-sheet .facts dt, .teacher-sheet .facts dt { text-transform: none; }
 .room-sheet dd.big { font-size: 2em; letter-spacing: .08em; }
 
-/* Correct. */
-.correct { max-width: 60rem; margin: 0 auto; }
+/* Correct. Not `.correct`: that class is also the right answer's bar, which it squeezed. */
+.correct-space { max-width: 64rem; margin: 0 auto; }
 .big-line { font-size: 1.1em; font-weight: 600; }
 .finding-group ul { padding-left: 1.2em; }
 .finding-group li { margin: .3rem 0; }
@@ -209,7 +213,53 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 table.marks { border-collapse: collapse; width: 100%; font-size: .95em; }
 table.marks th, table.marks td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--border); }
 table.marks td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.marks th.num { text-align: right; }
+table.marks tr.neutralized { opacity: .6; }
+table.marks button.sort { border: none; background: none; padding: 0; font: inherit; font-weight: 700; color: inherit; cursor: pointer; text-align: inherit; }
+table.marks button.sort:hover { color: var(--accent); }
+table.marks td.mark { font-weight: 700; }
+td.mark.ko, td.d.ko { color: var(--ko); } td.mark.part, td.d.part { color: var(--part); } td.mark.ok, td.d.ok { color: var(--ok); }
+p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: var(--ok); }
+/* A small coloured label: acquired, fragile, to relearn; a copy to look at. */
+.pill { display: inline-flex; align-items: center; gap: .25rem; min-width: 1.6em; justify-content: center; padding: .05rem .5rem; border-radius: 999px; border: 1px solid currentColor; font-size: .85em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pill.ok { color: var(--ok); } .pill.part { color: var(--part); } .pill.ko { color: var(--ko); }
+.pill.flag { padding: .05rem .3rem; }
+/* A share as a short bar before its figure. */
+.meter { display: inline-block; vertical-align: middle; width: 4rem; height: .5rem; border-radius: .25rem; background: linear-gradient(to right, var(--muted) var(--share), var(--border) var(--share)); }
+.meter.ok { background: linear-gradient(to right, var(--ok) var(--share), var(--border) var(--share)); }
+.meter.part { background: linear-gradient(to right, var(--part) var(--share), var(--border) var(--share)); }
+.meter.ko { background: linear-gradient(to right, var(--ko) var(--share), var(--border) var(--share)); }
+/* The marks by bands of 2 points: ten bars over the scale, each with its count. */
+.histogram { margin: .6rem 0; }
+.histogram .bars { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .3rem; align-items: end; height: 8.5rem; max-width: 34rem; }
+.histogram .bin { display: grid; grid-template-rows: 1.2rem minmax(0, 1fr) 1.2rem; height: 100%; text-align: center; font-size: .8em; font-variant-numeric: tabular-nums; }
+.histogram .count { align-self: end; }
+.histogram .fill { align-self: end; height: var(--height); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--muted); }
+.histogram .fill.ok { background: var(--ok); } .histogram .fill.part { background: var(--part); } .histogram .fill.ko { background: var(--ko); }
+.histogram .from { color: var(--muted); text-align: left; }
+.reliability { display: flex; gap: .4rem; align-items: baseline; cursor: help; }
+.export-bar { justify-content: flex-start; align-items: center; margin-bottom: .5rem; }
+.export-bar .menu-list { min-width: min(26rem, 90vw); }
+.export-bar .menu-list button { text-align: left; white-space: normal; }
+/* The way back stays in view on a long page, clear of the tool bar whatever its height. */
+.back-bar { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0; }
+.back-bar button { box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+#correct-page { display: block; scroll-margin-top: 10rem; }
+.finding-group .table-scroll + .small-text, .card .table-scroll + .small-text { margin-top: .5rem; }
+/* A table cell stays a cell: flex on it broke its borders. */
+td.row-actions { display: table-cell; white-space: nowrap; }
+td.row-actions > * + * { margin-left: .35rem; }
+table.questions { min-width: 54rem; }
+table.questions tbody th { font-weight: 400; min-width: 12rem; }
+table.questions td:nth-child(6) { min-width: 9rem; }
+.question-page h2 { margin-top: 1.2rem; }
+table.marks td.num:has(.meter) { white-space: nowrap; }
+.meter { width: 3rem; }
+table.marks td.d { min-width: 7.5rem; font-variant-numeric: tabular-nums; }
+.question-page .class-answers li { grid-template-columns: 1.5rem minmax(0, 1fr) minmax(4rem, 12rem) 6.5rem; }
+.mistake-number { margin: 0; }
 .mistake { border-top: 1px solid var(--border); padding-top: .6rem; margin-top: .8rem; }
+.chosen-answer.extra em { color: var(--ko); } .chosen-answer.missing em { color: var(--part); }
 .chosen-answer + .chosen-answer::before { content: ", "; }
 
 body.dropping .studio-main { outline: 3px dashed var(--accent); outline-offset: -6px; }
@@ -259,6 +309,9 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
   .print-root { min-height: 0; background: #fff; }
   .print-root > .card { position: static; border: none; margin: 0; padding: 0; background: #fff !important; }
   .print-root .paper-sheet { font-size: 11pt; }
+  /* Every revision sheet of the class: one after the other, each on its own page. */
+  .print-root .revision-sheet { position: static; break-after: page; }
+  .back-bar, .export-bar { display: none !important; }
 }
 /* The teacher sheet holds every code: printed, never shown. */
 @media screen { .screen-hidden, .print-root { display: none !important; } }
@@ -269,6 +322,7 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
 .timeline-strip .mark { position: absolute; top: 0; bottom: 0; min-width: 3px; margin-left: -1px; background: var(--muted); }
 .timeline-strip .good { background: var(--ok); }
 .timeline-strip .bad { background: var(--ko); }
+.timeline-strip .part { background: var(--part); }
 .timeline-strip .tl-change { top: -2px; bottom: -2px; min-width: 4px; }
 .timeline-strip .tl-away { background: var(--warn-bg); border-left: 2px solid var(--warn); opacity: .9; }
 .timeline-strip .tl-submit { background: var(--accent); min-width: 4px; }
@@ -278,6 +332,7 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
 .timeline-list .tl-change.bad { color: var(--ko); }
 .timeline-list .tl-away { color: var(--warn); }
 .timeline-list .tl-change.good { color: var(--ok); }
+.timeline-list .tl-change.part { color: var(--part); }
 
 /* The teacher demo tour, above the spaces. */
 .tour { box-sizing: border-box; width: calc(100% - 2rem); max-width: 88rem; margin: .25rem auto .5rem; }

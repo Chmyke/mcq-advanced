@@ -1,11 +1,16 @@
 //! The Correct space's state, without any screen: the package and its answer key, the copies
 //! opened with the teacher's identity, files waiting for that identity, and files refused.
+//!
+//! The sealed files are kept as they came, so the session can stay in the browser and come back
+//! after a reload: a sealed copy or package still opens with the teacher's identity only, so
+//! keeping it on the device exposes nothing. Several versions of a paper can be in at once (a
+//! paper published again after a correction): the copies are marked with the one they answer.
 
 use std::rc::Rc;
 
 use mcq_analysis::sheet::{RevisionSheet, revision_sheet};
-use mcq_analysis::timeline::{Timeline, timeline};
-use mcq_analysis::{Adjustment, Copy, Report, analyse_with};
+use mcq_analysis::timeline::{Timeline, timeline_with};
+use mcq_analysis::{Adjustment, Copy, Decision, Report, analyse_with};
 use mcq_crypto::{Error, Identity, KeyUnlock};
 use mcq_model::Paper;
 use mcq_player::b64;
@@ -71,14 +76,29 @@ pub enum Refusal {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Correction {
+    /// The package the copies are marked with: of all the packages in, the one most copies
+    /// answer (the latest loaded on a tie).
     pub package: Option<Package>,
+    /// The other packages in, kept aside: another publication of the paper, or another paper.
+    pub others: Vec<Package>,
     pub copies: Vec<Copy>,
+    /// Each opened copy's sealed file, by copy id, for the session kept in the browser.
+    sealed: Vec<(String, String, Rc<[u8]>)>,
     /// Files received before the identity was unlocked, opened as soon as it is.
     pending: Vec<(String, Vec<u8>)>,
     pub refused: Vec<(String, Refusal)>,
-    /// The teacher's decisions on doubtful keys, applied at once to every mark.
+    /// The teacher's decisions on questions, applied at once to every mark.
     pub adjustments: Vec<Adjustment>,
+    /// The sample class: opened with the public sample identity, never kept in the browser, and
+    /// no identity card to show.
+    pub sample: bool,
+    /// The session kept in the browser was read back (or there was none): from then on, every
+    /// change is kept.
+    pub restored: bool,
 }
+
+/// First line of a session kept in the browser, with its format version.
+const SESSION_HEADER: &str = "mcq-correction 1";
 
 impl Correction {
     pub fn pending(&self) -> usize {
@@ -110,12 +130,23 @@ impl Correction {
         }
     }
 
-    /// True when the paper in is the kept one (same published paper).
+    /// True when the paper in use is the kept one (same published paper).
     pub fn holds(&self, kept: &KeptPaper) -> bool {
         let paper_id = mcq_crypto::inspect(&kept.package).map(|h| h.paper_id);
         self.package
             .as_ref()
             .is_some_and(|p| paper_id.is_ok_and(|id| id == p.paper_id))
+    }
+
+    /// True when the kept paper is in, in use or kept aside.
+    pub fn knows(&self, kept: &KeptPaper) -> bool {
+        let Ok(paper_id) = mcq_crypto::inspect(&kept.package).map(|h| h.paper_id) else {
+            return false;
+        };
+        self.package
+            .iter()
+            .chain(&self.others)
+            .any(|p| p.paper_id == paper_id)
     }
 
     /// Opens the files that were waiting for the identity.
@@ -137,14 +168,12 @@ impl Correction {
                     .map(|key| (header, key))
             });
             match opened {
-                Ok((header, key)) => {
-                    self.package = Some(Package {
-                        file_name: name.to_string(),
-                        paper_id: header.paper_id,
-                        key,
-                        bytes: Rc::from(bytes),
-                    });
-                }
+                Ok((header, key)) => self.take_package(Package {
+                    file_name: name.to_string(),
+                    paper_id: header.paper_id,
+                    key,
+                    bytes: Rc::from(bytes),
+                }),
                 Err(e) => self.refused.push((name.to_string(), refusal(e))),
             }
         } else if is_copy(&bytes) {
@@ -152,15 +181,77 @@ impl Correction {
                 Ok((_, copy_id)) if self.copies.iter().any(|c| c.copy_id == copy_id) => {
                     self.refused.push((name.to_string(), Refusal::AlreadyIn));
                 }
-                Ok((submission, copy_id)) => self.copies.push(Copy {
-                    submission,
-                    copy_id,
-                }),
+                Ok((submission, copy_id)) => {
+                    self.sealed
+                        .push((copy_id.clone(), name.to_string(), Rc::from(bytes)));
+                    self.copies.push(Copy {
+                        submission,
+                        copy_id,
+                    });
+                    self.settle();
+                }
                 Err(e) => self.refused.push((name.to_string(), refusal(e))),
             }
         } else {
             self.refused.push((name.to_string(), Refusal::Unknown));
         }
+    }
+
+    /// A new package is the one in use, the previous one kept aside; the same publication loaded
+    /// again replaces itself. Then the copies decide.
+    fn take_package(&mut self, package: Package) {
+        self.others.retain(|p| p.paper_id != package.paper_id);
+        match self.package.take() {
+            Some(old) if old.paper_id != package.paper_id => self.others.push(old),
+            _ => {}
+        }
+        self.package = Some(package);
+        self.settle();
+    }
+
+    /// Copies that answer the package with this id.
+    pub fn copies_for(&self, paper_id: [u8; 16]) -> usize {
+        self.copies
+            .iter()
+            .filter(|c| c.submission.paper_id == paper_id)
+            .count()
+    }
+
+    /// The package in use is the one most copies answer: a paper published again after the
+    /// copies were handed in never takes their place.
+    fn settle(&mut self) {
+        let Some(current) = self.package.as_ref() else {
+            return;
+        };
+        let mut best = self.copies_for(current.paper_id);
+        let mut pick = None;
+        for (k, other) in self.others.iter().enumerate() {
+            let count = self.copies_for(other.paper_id);
+            if count > best {
+                best = count;
+                pick = Some(k);
+            }
+        }
+        if let Some(k) = pick {
+            let chosen = self.others.remove(k);
+            if let Some(old) = self.package.replace(chosen) {
+                self.others.push(old);
+            }
+        }
+    }
+
+    /// Removes a package kept aside.
+    pub fn drop_other(&mut self, paper_id: [u8; 16]) {
+        self.others.retain(|p| p.paper_id != paper_id);
+    }
+
+    /// Removes the copies, the files waiting and refused, and the decisions; the packages stay.
+    pub fn clear_copies(&mut self) {
+        self.copies.clear();
+        self.sealed.clear();
+        self.pending.retain(|(_, bytes)| is_package(bytes));
+        self.refused.clear();
+        self.adjustments.clear();
     }
 
     /// The analysis, once a package and at least one copy are in.
@@ -187,6 +278,19 @@ impl Correction {
         self.adjustments.retain(|a| a.question != question);
     }
 
+    /// The class mean as it was before the decision on `question`, every other decision kept:
+    /// what the decision changed.
+    pub fn mean_without(&self, question: &str) -> Option<f64> {
+        let package = self.package.as_ref()?;
+        let others: Vec<Adjustment> = self
+            .adjustments
+            .iter()
+            .filter(|a| a.question != question)
+            .cloned()
+            .collect();
+        analyse_with(&package.key, package.paper_id, &self.copies, &others).mean_mark
+    }
+
     /// The revision sheet of the student whose copy has this id.
     pub fn sheet(&self, report: &Report, copy_id: &str) -> Option<RevisionSheet> {
         let package = self.package.as_ref()?;
@@ -195,15 +299,119 @@ impl Correction {
         Some(revision_sheet(&package.key, report, student, copy))
     }
 
+    /// Every student's revision sheet, in the order of the marks.
+    pub fn sheets(&self, report: &Report) -> Vec<RevisionSheet> {
+        report
+            .students
+            .iter()
+            .filter_map(|s| self.sheet(report, &s.copy_id))
+            .collect()
+    }
+
     /// The timeline of the copy with this copy_id, judged with the key in force.
     pub fn timeline(&self, report: &Report, copy_id: &str) -> Option<(String, Timeline)> {
         let package = self.package.as_ref()?;
         let copy = self.copies.iter().find(|c| c.copy_id == copy_id)?;
-        let (key, _) = mcq_analysis::decision::apply(&package.key, &report.adjustments);
+        let (key, applied) = mcq_analysis::decision::apply(&package.key, &report.adjustments);
         Some((
             copy.submission.student_name.clone(),
-            timeline(&key, &copy.submission),
+            timeline_with(&key, &applied, &copy.submission),
         ))
+    }
+
+    /// The session to keep in the browser: every sealed file in (packages, copies, files waiting
+    /// for the identity) and the decisions. Empty when there is nothing to keep.
+    pub fn session(&self) -> String {
+        let mut lines = Vec::new();
+        let file = |name: &str, bytes: &[u8]| {
+            format!(
+                "F\t{}\t{}",
+                b64::encode(name.as_bytes()),
+                b64::encode(bytes)
+            )
+        };
+        for p in self.others.iter().chain(&self.package) {
+            lines.push(file(&p.file_name, &p.bytes));
+        }
+        for (_, name, bytes) in &self.sealed {
+            lines.push(file(name, bytes));
+        }
+        for (name, bytes) in &self.pending {
+            lines.push(file(name, bytes));
+        }
+        for a in &self.adjustments {
+            let (kind, options) = match &a.decision {
+                Decision::Neutralize => ("N", &[][..]),
+                Decision::Rekey(options) => ("R", options.as_slice()),
+                Decision::AcceptAlso(options) => ("A", options.as_slice()),
+            };
+            let options: Vec<String> = options.iter().map(|o| b64::encode(o.as_bytes())).collect();
+            lines.push(format!(
+                "D\t{kind}\t{}\t{}",
+                b64::encode(a.question.as_bytes()),
+                options.join(",")
+            ));
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        lines.insert(0, SESSION_HEADER.to_string());
+        lines.join("\n")
+    }
+
+    /// Takes back a session kept by `session`, on top of what is already in: its files go
+    /// through the usual door (waiting for the identity if need be), a copy already in is not
+    /// reported again, and its decisions apply when none was taken since. A damaged record is
+    /// ignored line by line. Marks the session as restored either way.
+    pub fn restore(&mut self, text: &str, identity: Option<&Identity>) {
+        self.restored = true;
+        let mut lines = text.split('\n');
+        if lines.next() != Some(SESSION_HEADER) {
+            return;
+        }
+        let before = self.refused.len();
+        let mut decisions = Vec::new();
+        let text = |field: &str| b64::decode(field).and_then(|b| String::from_utf8(b).ok());
+        for line in lines {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields.as_slice() {
+                ["F", name, bytes] => {
+                    if let (Some(name), Some(bytes)) = (text(name), b64::decode(bytes)) {
+                        self.add_file(&name, bytes, identity);
+                    }
+                }
+                ["D", kind, question, options] => {
+                    let Some(question) = text(question) else {
+                        continue;
+                    };
+                    let options: Option<Vec<String>> = options
+                        .split(',')
+                        .filter(|o| !o.is_empty())
+                        .map(text)
+                        .collect();
+                    let decision = match (*kind, options) {
+                        ("N", _) => Decision::Neutralize,
+                        ("R", Some(options)) => Decision::Rekey(options),
+                        ("A", Some(options)) => Decision::AcceptAlso(options),
+                        _ => continue,
+                    };
+                    decisions.push(Adjustment { question, decision });
+                }
+                _ => {}
+            }
+        }
+        // A copy already in came back with the session: nothing to tell.
+        let mut k = before;
+        while k < self.refused.len() {
+            if self.refused[k].1 == Refusal::AlreadyIn {
+                self.refused.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        if self.adjustments.is_empty() {
+            self.adjustments = decisions;
+        }
     }
 }
 

@@ -41,6 +41,10 @@ pub enum Mastery {
 
 /// Below this many questions a theme rate says little.
 pub const MIN_DIAGNOSTIC_QUESTIONS: u32 = 3;
+/// A theme rate from this value on is acquired...
+pub const ACQUIRED_RATE: f32 = 0.75;
+/// ...from this one on fragile, and below it to relearn.
+pub const FRAGILE_RATE: f32 = 0.5;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThemeResult {
@@ -69,9 +73,9 @@ impl ThemeResult {
             return Mastery::NotAssessed;
         }
         let rate = self.rate();
-        if rate >= 0.75 {
+        if rate >= ACQUIRED_RATE {
             Mastery::Acquired
-        } else if rate >= 0.5 {
+        } else if rate >= FRAGILE_RATE {
             Mastery::Fragile
         } else {
             Mastery::ToRelearn

@@ -89,7 +89,11 @@ fn the_editor_shows_them_under_the_advice() {
         "{}",
         &html[section..]
     );
-    assert!(html[section..].contains("juste dans le corrigé"));
+    // The right answer ticked and green, the copies left blank on a line of their own.
+    assert!(html[section..].contains("class=\"class-right\""));
+    assert!(html[section..].contains(" bonne réponse"));
+    assert!(html[section..].contains("class-bar correct"));
+    assert!(html[section..].contains("Sans réponse"));
     // The answers are fractions: drawn as formulas, not shown as LaTeX source.
     assert!(html[section..].contains("<math"));
     assert!(!html[section..].contains(r"\frac"));

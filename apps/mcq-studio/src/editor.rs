@@ -865,6 +865,13 @@ fn class_results(
             ],
         )
     };
+    let blank_figure = fill(
+        t.class_answer,
+        &[
+            ("percent", results.blank_percent.to_string()),
+            ("picked", results.blank.to_string()),
+        ],
+    );
     rsx! {
         section { class: "class-results", "aria-labelledby": "class-results-title",
             h2 { id: "class-results-title", "{t.class_results}" }
@@ -879,11 +886,17 @@ fn class_results(
                             Some(a) => rsx! {
                                 span { class: if a.correct { "class-bar correct" } else { "class-bar" }, style: "--share: {a.percent}%" }
                                 span { class: "class-figure", "{figure(a)}" }
-                                if a.correct { span { class: "sr-only", "{t.class_correct}" } }
+                                if a.correct { span { class: "class-right", Glyph { icon: Icon::Check } " {t.class_correct}" } }
                             },
                             None => rsx! { span { class: "class-figure muted", "{t.class_unmatched}" } },
                         }
                     }
+                }
+                li { class: "class-blank",
+                    span { class: "class-letter" }
+                    span { class: "class-text", "{t.class_blank_row}" }
+                    span { class: "class-bar blank", style: "--share: {results.blank_percent}%" }
+                    span { class: "class-figure", "{blank_figure}" }
                 }
             }
         }

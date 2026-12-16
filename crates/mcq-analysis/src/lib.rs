@@ -13,12 +13,14 @@ pub mod decision;
 pub mod sheet;
 pub mod stats;
 pub mod synth;
+pub mod text;
 pub mod timeline;
 
 use mcq_grade::{GradeResult, Mastery, Status};
 use mcq_model::{Answer, LogKind, Paper, Submission, TimeExtension};
 
 pub use decision::{Adjustment, Decision};
+pub use stats::{Bin, Summary};
 
 /// Share of students in the upper and lower groups (Kelley's 27 %), rounded down.
 pub const GROUP_FRACTION: f64 = 0.27;
@@ -35,11 +37,16 @@ pub const WEAK_DISCRIMINATION: f64 = 0.1;
 /// A distractor that separates strong from weak students by at least this much, and better than
 /// the key, is probably the right answer: the key is in doubt.
 pub const RIVAL_DISCRIMINATION: f64 = 0.2;
-/// A distractor picked in at least this share of the answers reveals a shared confusion.
+/// A wrong option ticked by at least this share of the class reveals a shared confusion, as does
+/// a right option of a multiple-answer question that this share of the class left unticked...
 pub const TRAP_RATE: f64 = 0.25;
-/// ...and that chance would explain less often than this, were the wrong answers spread evenly
-/// over the distractors: a hard question spreads its mistakes, one misleading idea gathers them.
+/// ...when chance would explain it less often than this: were the wrong answers spread evenly
+/// over the distractors (a hard question spreads its mistakes, one misleading idea gathers
+/// them), or, on a true or false question, were the class tossing a coin. Below `SMALL_COHORT`
+/// copies, a confusion chance cannot yet rule out is still shown, as one to confirm.
 pub const TRAP_CHANCE: f64 = 0.01;
+/// Marks are counted in bars of this many points out of 20.
+pub const HISTOGRAM_WIDTH: f64 = 2.0;
 /// A theme whose mean rate is under this value is to be taught again...
 pub const RETEACH_RATE: f64 = 0.5;
 /// ...as is a theme that at least this share of the class has to relearn.
@@ -88,8 +95,12 @@ pub struct OptionStats {
     pub is_correct: bool,
     /// Students who ticked it.
     pub picked: u32,
-    /// Share of the answers (blanks aside) that ticked it.
+    /// Share of the answers (blanks aside) that ticked it, as the earlier tool's spreadsheets
+    /// gave it.
     pub rate: f64,
+    /// Share of the copies that met the question (blanks included) that ticked it: the one
+    /// denominator of the screens, the same as the question's success.
+    pub class_rate: f64,
     /// Share of the upper and lower groups who ticked it.
     pub upper_rate: f64,
     pub lower_rate: f64,
@@ -102,6 +113,9 @@ pub struct QuestionStats {
     /// Copies in which the question appears.
     pub asked: u32,
     pub blank: u32,
+    /// Copies with the full credit, and with some credit but not all.
+    pub right: u32,
+    pub partial: u32,
     /// Mean credit, from 0 to 1: the share of the class who got it.
     pub facility: f64,
     /// Upper group facility minus lower group facility, from -1 to 1.
@@ -112,7 +126,29 @@ pub struct QuestionStats {
     pub mean_seconds: f64,
     /// Copies that reported the question as unclear or flawed.
     pub reported: u32,
+    /// The names on those copies, in name order.
+    pub reporters: Vec<String>,
     pub options: Vec<OptionStats>,
+}
+
+impl QuestionStats {
+    /// Share of the copies that left it blank.
+    pub fn blank_rate(&self) -> f64 {
+        share(self.blank, self.asked as usize)
+    }
+
+    /// Share of the copies with some credit but not all.
+    pub fn partial_rate(&self) -> f64 {
+        share(self.partial, self.asked as usize)
+    }
+
+    /// The wrong option ticked by the most copies, if any was.
+    pub fn top_wrong(&self) -> Option<&OptionStats> {
+        self.options
+            .iter()
+            .filter(|o| !o.is_correct && o.picked > 0)
+            .max_by(|a, b| a.picked.cmp(&b.picked).then(b.id.cmp(&a.id)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,8 +203,18 @@ pub enum Finding {
         doubtful: Vec<String>,
     },
     /// One distractor gathers many answers, most of the wrong ones: a precise confusion to
-    /// address in class.
+    /// address in class. `rate` is the share of the class that ticked it. `confirmed` is false
+    /// for a small class where chance cannot yet be ruled out: a confusion to confirm.
     Trap {
+        question: String,
+        option: String,
+        rate: f64,
+        confirmed: bool,
+    },
+    /// A right option of a multiple-answer question that many left unticked, far more than the
+    /// other right options: a forgotten case, as precise a confusion as a wrong option. `rate` is
+    /// the share of the class that answered the question without it.
+    Forgotten {
         question: String,
         option: String,
         rate: f64,
@@ -270,6 +316,36 @@ pub struct Report {
 }
 
 impl Report {
+    /// Count, mean, median, spread, lowest and highest of the marks out of 20.
+    pub fn marks(&self) -> Option<Summary> {
+        stats::summary(&self.mark_values())
+    }
+
+    /// The marks in bars of `HISTOGRAM_WIDTH` points from 0 to 20.
+    pub fn histogram(&self) -> Vec<Bin> {
+        stats::histogram(&self.mark_values(), HISTOGRAM_WIDTH, 20.0)
+    }
+
+    fn mark_values(&self) -> Vec<f64> {
+        self.students.iter().map(|s| f64::from(s.mark)).collect()
+    }
+
+    /// Copies left out because they answer another package.
+    pub fn left_out(&self) -> usize {
+        self.anomalies
+            .iter()
+            .filter(|a| matches!(a, Anomaly::OtherPaper { .. }))
+            .count()
+    }
+
+    /// Questions that count in the marks.
+    pub fn graded_questions(&self) -> usize {
+        self.questions
+            .iter()
+            .filter(|q| !decision::is_neutralized(&self.adjustments, &q.id))
+            .count()
+    }
+
     pub fn decision(&self, question: &str) -> Option<&Decision> {
         self.adjustments
             .iter()
@@ -321,6 +397,13 @@ pub fn analyse_with(
             .then_with(|| a.copy_id.cmp(&b.copy_id))
     });
 
+    // The ticks each copy is graded on, once options accepted as well are taken into account.
+    let ticks = |a: &Answer| -> Vec<String> {
+        paper.question(&a.question_id).map_or_else(
+            || a.selected.clone(),
+            |q| decision::graded_ticks(q, &report.adjustments, &a.selected),
+        )
+    };
     report.students = kept
         .iter()
         .map(|copy| {
@@ -329,7 +412,10 @@ pub fn analyse_with(
                 .answers
                 .iter()
                 .filter(|a| !decision::is_neutralized(&report.adjustments, &a.question_id))
-                .cloned()
+                .map(|a| Answer {
+                    selected: ticks(a),
+                    ..a.clone()
+                })
                 .collect();
             let grade = mcq_grade::grade(paper, &answers, s.elapsed_seconds, s.extension);
             StudentResult {
@@ -370,7 +456,7 @@ pub fn analyse_with(
                         .iter()
                         .find(|a| a.question_id == q.id)
                         .map_or(0.0, |a| {
-                            f64::from(mcq_grade::score(q, &a.selected, paper.scoring).1)
+                            f64::from(mcq_grade::score(q, &ticks(a), paper.scoring).1)
                         })
                 })
                 .collect()
@@ -460,6 +546,8 @@ fn question_stats(
 ) -> QuestionStats {
     let n = question.options.len();
     let (mut asked, mut blank, mut reported) = (0_u32, 0_u32, 0_u32);
+    let (mut right, mut partial) = (0_u32, 0_u32);
+    let mut reporters = Vec::new();
     let mut seconds = Vec::new();
     let (mut picked, mut upper_picked, mut lower_picked) = (vec![0; n], vec![0; n], vec![0; n]);
     for (k, copy) in kept.iter().enumerate() {
@@ -472,7 +560,16 @@ fn question_stats(
             continue;
         };
         asked += 1;
-        reported += u32::from(answer.reported);
+        if answer.reported {
+            reported += 1;
+            reporters.push(copy.submission.student_name.clone());
+        }
+        let credit = credits[k][q];
+        if credit >= 1.0 {
+            right += 1;
+        } else if credit > 0.0 {
+            partial += 1;
+        }
         if answer.seconds_spent > 0 {
             seconds.push(f64::from(answer.seconds_spent));
         }
@@ -507,6 +604,8 @@ fn question_stats(
         theme_id: question.theme_id.clone(),
         asked,
         blank,
+        right,
+        partial,
         facility: if asked == 0 {
             0.0
         } else {
@@ -520,6 +619,7 @@ fn question_stats(
         },
         mean_seconds: stats::mean(&seconds).unwrap_or(0.0),
         reported,
+        reporters,
         options: question
             .options
             .iter()
@@ -529,6 +629,7 @@ fn question_stats(
                 is_correct: option.is_correct,
                 picked: picked[o],
                 rate: share(picked[o], answered),
+                class_rate: share(picked[o], asked as usize),
                 upper_rate: share(upper_picked[o], upper.len()),
                 lower_rate: share(lower_picked[o], lower.len()),
             })
@@ -582,32 +683,11 @@ fn findings(report: &Report) -> Vec<Finding> {
         if doubt {
             continue;
         }
-        // A precise confusion gathers the wrong answers beyond chance; a hard question spreads
-        // them evenly. With a single distractor (true or false) the two cannot be told apart.
-        let distractors = q.options.iter().filter(|o| !o.is_correct).count();
-        let wrong_picks: u32 = q
-            .options
-            .iter()
-            .filter(|o| !o.is_correct)
-            .map(|o| o.picked)
-            .sum();
-        if let Some(trap) = q
-            .options
-            .iter()
-            .filter(|o| {
-                !o.is_correct
-                    && distractors >= 2
-                    && o.rate >= TRAP_RATE
-                    && stats::binomial_tail(wrong_picks, o.picked, 1.0 / distractors as f64)
-                        < TRAP_CHANCE
-            })
-            .max_by(|a, b| a.rate.total_cmp(&b.rate))
-        {
-            traps.push(Finding::Trap {
-                question: q.id.clone(),
-                option: trap.id.clone(),
-                rate: trap.rate,
-            });
+        if let Some(trap) = trap(q, report.small_cohort) {
+            traps.push(trap);
+        }
+        if let Some(forgotten) = forgotten(q) {
+            traps.push(forgotten);
         }
         if q.facility <= TOO_HARD {
             review.push((
@@ -654,9 +734,17 @@ fn findings(report: &Report) -> Vec<Finding> {
             ));
         }
     }
-    traps.sort_by(|a, b| match (a, b) {
-        (Finding::Trap { rate: x, .. }, Finding::Trap { rate: y, .. }) => y.total_cmp(x),
-        _ => std::cmp::Ordering::Equal,
+    // Confirmed confusions first, then the most chosen.
+    let weight = |f: &Finding| match f {
+        Finding::Trap {
+            rate, confirmed, ..
+        } => (*confirmed, *rate),
+        Finding::Forgotten { rate, .. } => (true, *rate),
+        _ => (false, 0.0),
+    };
+    traps.sort_by(|a, b| {
+        let ((ca, ra), (cb, rb)) = (weight(a), weight(b));
+        cb.cmp(&ca).then(rb.total_cmp(&ra))
     });
     // Stable: same priority keeps paper order; the most reported questions come first.
     review.sort_by_key(|(priority, f)| {
@@ -695,6 +783,88 @@ fn findings(report: &Report) -> Vec<Finding> {
     all.extend(traps);
     all.extend(review.into_iter().map(|(_, f)| f));
     all
+}
+
+/// The wrong option of a question that gathers the class's mistakes, if one does.
+///
+/// With several distractors, the option must hold at least `TRAP_RATE` of the class and more
+/// than its even share of the wrong answers; chance rules it out when that many wrong answers on
+/// one option would happen less than `TRAP_CHANCE` of the time were they spread evenly. On a true
+/// or false question, the wrong option must beat the right one: a class that believes the false
+/// statement, which chance rules out against a coin toss. A small class shows a confusion chance
+/// cannot rule out yet, as one to confirm; a larger one only shows the confirmed ones.
+fn trap(q: &QuestionStats, small_cohort: bool) -> Option<Finding> {
+    let distractors = q.options.iter().filter(|o| !o.is_correct).count();
+    let wrong_picks: u32 = q
+        .options
+        .iter()
+        .filter(|o| !o.is_correct)
+        .map(|o| o.picked)
+        .sum();
+    let right_picks: u32 = q
+        .options
+        .iter()
+        .filter(|o| o.is_correct)
+        .map(|o| o.picked)
+        .sum();
+    let answered = q.asked - q.blank;
+    let two_options = q.options.len() == 2 && distractors == 1;
+    q.options
+        .iter()
+        .filter(|o| !o.is_correct && o.class_rate >= TRAP_RATE)
+        .filter_map(|o| {
+            let confirmed = if distractors >= 2 {
+                if o.picked as usize * distractors <= wrong_picks as usize {
+                    return None;
+                }
+                stats::binomial_tail(wrong_picks, o.picked, 1.0 / distractors as f64) < TRAP_CHANCE
+            } else if two_options {
+                if o.picked <= right_picks {
+                    return None;
+                }
+                stats::binomial_tail(answered, o.picked, 0.5) < TRAP_CHANCE
+            } else {
+                return None;
+            };
+            (confirmed || small_cohort).then_some((o, confirmed))
+        })
+        .max_by(|a, b| a.0.class_rate.total_cmp(&b.0.class_rate))
+        .map(|(o, confirmed)| Finding::Trap {
+            question: q.id.clone(),
+            option: o.id.clone(),
+            rate: o.class_rate,
+            confirmed,
+        })
+}
+
+/// The right option of a multiple-answer question that the class forgets, if one stands out:
+/// left unticked by at least `TRAP_RATE` of the class that answered, and by more copies than
+/// the other right options on average (a question whose right options are all missed alike is
+/// hard, not misleading on one case).
+fn forgotten(q: &QuestionStats) -> Option<Finding> {
+    let right: Vec<&OptionStats> = q.options.iter().filter(|o| o.is_correct).collect();
+    if right.len() < 2 || q.asked == 0 {
+        return None;
+    }
+    let answered = q.asked - q.blank;
+    let missed = |o: &OptionStats| answered.saturating_sub(o.picked);
+    right
+        .iter()
+        .filter(|o| share(missed(o), q.asked as usize) >= TRAP_RATE)
+        .filter(|o| {
+            let others: Vec<f64> = right
+                .iter()
+                .filter(|x| x.id != o.id)
+                .map(|x| f64::from(missed(x)))
+                .collect();
+            f64::from(missed(o)) > stats::mean(&others).unwrap_or(0.0)
+        })
+        .max_by_key(|o| missed(o))
+        .map(|o| Finding::Forgotten {
+            question: q.id.clone(),
+            option: o.id.clone(),
+            rate: share(missed(o), q.asked as usize),
+        })
 }
 
 fn anomalies(paper: &Paper, kept: &[&Copy], report: &Report) -> Vec<Anomaly> {

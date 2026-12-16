@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 
 use dioxus::prelude::*;
+use mcq_analysis::Report;
 use mcq_analysis::{Adjustment, Copy, analyse, synth};
 use mcq_crypto::rand_core::{TryCryptoRng, TryRng};
 use mcq_crypto::{Identity, KdfParams};
@@ -12,7 +13,10 @@ use mcq_model::{
     Answer, AnswerOption, Block, LogEntry, LogKind, Paper, Question, Scoring, Submission, Theme,
 };
 use mcq_publish::{Mode, publish};
-use mcq_studio::correct::{ReportAction, report_view, sheet_view};
+use mcq_studio::correct::{
+    ReportAction, Sort, ViewState, mark_rows, question_rows, question_view, report_view,
+    sheet_view, sort_marks, sort_questions,
+};
 use mcq_studio::correction::{Correction, KeptPaper, Package, Refusal};
 use mcq_studio::texts::{EN, FR, Lang};
 
@@ -174,19 +178,60 @@ fn render(view: fn() -> Element) -> String {
     dioxus_ssr::render(&dom)
 }
 
+/// The report of a class as the Correct space shows it, in name and paper order.
+fn report_html(report: &Report, paper: &Paper, before: &[(String, f64)], lang: Lang) -> String {
+    let mut dom = VirtualDom::new_with_props(
+        |(report, paper, before, lang): (Report, Paper, Vec<(String, f64)>, Lang)| {
+            let view = ViewState {
+                before,
+                ..ViewState::default()
+            };
+            let t = if lang == Lang::Fr { &FR } else { &EN };
+            report_view(
+                &report,
+                &paper,
+                &view,
+                t,
+                lang,
+                EventHandler::new(|_: ReportAction| {}),
+            )
+        },
+        (report.clone(), paper.clone(), before.to_vec(), lang),
+    );
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
+/// The page of one question, in French.
+fn question_html(report: &Report, paper: &Paper, id: &str, before: &[(String, f64)]) -> String {
+    let mut dom = VirtualDom::new_with_props(
+        |(report, paper, id, before): (Report, Paper, String, Vec<(String, f64)>)| {
+            question_view(
+                &report,
+                &paper,
+                &id,
+                &before,
+                &FR,
+                Lang::Fr,
+                EventHandler::new(|_: ReportAction| {}),
+            )
+        },
+        (
+            report.clone(),
+            paper.clone(),
+            id.to_string(),
+            before.to_vec(),
+        ),
+    );
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
 #[test]
 fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
-    let html = render(|| {
-        let (paper, copies) = synthetic();
-        let report = analyse(&paper, synth::PAPER_ID, &copies);
-        report_view(
-            &report,
-            &paper,
-            &FR,
-            Lang::Fr,
-            EventHandler::new(|_: ReportAction| {}),
-        )
-    });
+    let (paper, copies) = synthetic();
+    let report = analyse(&paper, synth::PAPER_ID, &copies);
+    let html = report_html(&report, &paper, &[], Lang::Fr);
     let at = |needle: &str| {
         html.find(needle)
             .unwrap_or_else(|| panic!("{needle}: {html}"))
@@ -195,18 +240,22 @@ fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
         at("1 · À réenseigner"),
         at("2 · Idées fausses partagées"),
         at("3 · Questions à revoir"),
-        at("4 · Copies à regarder de près"),
-        at("5 · Notes"),
+        at("4 · Toutes les questions"),
+        at("5 · Copies à regarder de près"),
+        at("6 · Notes"),
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     assert!(html.contains("Pointers : "), "theme to reteach: {html}");
     assert!(
-        html.contains(&format!("ont choisi {}", quoted("Choice 3 of arrays-2"))),
+        html.contains(&format!(
+            "de la classe ont choisi {}",
+            quoted("Choice 3 of arrays-2")
+        )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
-            "» · corrigé ou énoncé à vérifier : les meilleurs préfèrent {}",
+            "» · corrigé ou énoncé à vérifier : le quart de la classe qui a le mieux réussi préfère {}",
             quoted("Choice 2 of loops-3")
         )) && !html.contains("loops-3 · "),
         "the question by its number and statement, never its id: {html}"
@@ -216,34 +265,51 @@ fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
         html.contains("Student 02 et Student 03 : mêmes réponses"),
         "{html}"
     );
-    assert!(html.contains("Fiabilité du sujet (KR-20) : 0,"), "{html}");
-    assert!(!html.contains("Moins de 30 copies"), "40 copies: {html}");
+    assert!(html.contains("Fiabilité des notes : "), "{html}");
+    assert!(
+        html.contains("title=\"Indice KR-20"),
+        "the index's name in the tooltip only: {html}"
+    );
+    assert!(!html.contains("Petite classe"), "40 copies: {html}");
+    assert!(html.contains("Écart-type "), "{html}");
+    assert!(
+        html.contains("role=\"img\" aria-label=\"0 à 2 : "),
+        "the histogram read aloud: {html}"
+    );
+    assert!(
+        html.contains("Acquis : 75 % et plus · Fragile : de 50 à 74 %"),
+        "the code's thresholds: {html}"
+    );
     assert_eq!(
         html.matches("aria-label=\"Fiche de révision de ce candidat\"")
             .count(),
         40,
         "one sheet per copy"
     );
+    assert_eq!(
+        html.matches("aria-label=\"Chronologie de cette copie\"")
+            .count(),
+        40,
+        "one timeline per copy"
+    );
+    assert!(
+        html.contains("class=\"pill part flag\""),
+        "copies to look at are marked in the marks: {html}"
+    );
+    assert!(!html.contains("les meilleurs"), "{html}");
+    assert!(!html.contains('\u{2014}'), "no long dash: {html}");
     let faults = mcq_player::icon::contract_faults(&html);
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
 #[test]
-fn a_small_class_is_told_its_figures_are_trends() {
-    let html = render(|| {
-        let (paper, copies) = synthetic();
-        let report = analyse(&paper, synth::PAPER_ID, &copies[..6]);
-        report_view(
-            &report,
-            &paper,
-            &EN,
-            Lang::En,
-            EventHandler::new(|_: ReportAction| {}),
-        )
-    });
-    assert!(html.contains("Fewer than 30 copies"), "{html}");
+fn a_small_class_is_told_its_figures_are_indications() {
+    let (paper, copies) = synthetic();
+    let report = analyse(&paper, synth::PAPER_ID, &copies[..6]);
+    let html = report_html(&report, &paper, &[], Lang::En);
+    assert!(html.contains("Small class (6 copies)"), "{html}");
     assert!(html.contains("Fewer than 8 copies"), "{html}");
-    assert!(!html.contains("KR-20"), "{html}");
+    assert!(!html.contains("Reliability of the marks"), "{html}");
 }
 
 #[test]
@@ -266,11 +332,15 @@ fn a_revision_sheet_shows_each_mistake_with_the_right_answer() {
     assert!(html.contains("Ce que j&#39;ai à revoir"), "{html}");
     assert!(html.contains("Mes erreurs ("), "{html}");
     assert!(html.contains("La bonne réponse :"), "{html}");
+    assert!(
+        html.contains("<strong>Q"),
+        "each mistake by its number: {html}"
+    );
     assert!(html.contains("printable"), "{html}");
 }
 
-#[test]
-fn a_doubtful_key_is_settled_in_one_click_and_undone_in_another() {
+/// The synthetic class, opened in a correction as the Studio holds it.
+fn corrected() -> (Paper, Correction) {
     let (paper, copies) = synthetic();
     let mut correction = Correction::default();
     correction.package = Some(Package {
@@ -280,34 +350,46 @@ fn a_doubtful_key_is_settled_in_one_click_and_undone_in_another() {
         bytes: std::rc::Rc::from(Vec::new()),
     });
     correction.copies = copies;
+    (paper, correction)
+}
+
+fn before(correction: &Correction) -> Vec<(String, f64)> {
+    correction
+        .adjustments
+        .iter()
+        .filter_map(|a| Some((a.question.clone(), correction.mean_without(&a.question)?)))
+        .collect()
+}
+
+#[test]
+fn a_doubtful_key_is_settled_from_its_page_and_undone_in_one_click() {
+    let (paper, mut correction) = corrected();
     let view = |correction: &Correction| {
         let report = correction.report().expect("report");
-        let paper = paper.clone();
-        let mut dom = VirtualDom::new_with_props(
-            |(report, paper): (mcq_analysis::Report, mcq_model::Paper)| {
-                report_view(
-                    &report,
-                    &paper,
-                    &FR,
-                    Lang::Fr,
-                    EventHandler::new(|_: ReportAction| {}),
-                )
-            },
-            (report.clone(), paper),
-        );
-        dom.rebuild_in_place();
-        (report, dioxus_ssr::render(&dom))
+        let html = question_html(&report, &paper, "loops-3", &before(correction));
+        (report, html)
     };
 
-    let (before, html) = view(&correction);
+    let (first, html) = view(&correction);
     assert!(html.contains(">Neutraliser</button>"), "{html}");
-    let first = html.find(&format!("Accepter {}", quoted("Choice 2 of loops-3")));
-    let other = html.find(&format!("Accepter {}", quoted("Choice 3 of loops-3")));
-    assert!(first.is_some() && first < other, "the rival first: {html}");
+    assert!(
+        html.contains(&format!("Accepter aussi {}", quoted("Choice 2 of loops-3"))),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "Remplacer la clé par {}",
+            quoted("Choice 2 of loops-3")
+        )),
+        "{html}"
+    );
+    assert!(html.contains("class=\"class-right\""), "{html}");
+    assert!(html.contains(">Sans réponse</span>"), "{html}");
+    assert!(html.contains("Ouvrir dans l&#39;éditeur"), "{html}");
 
     correction.decide(Adjustment::rekey("loops-3", &["loops-3-o2"]));
     let (rekeyed, html) = view(&correction);
-    assert!(rekeyed.mean_mark > before.mean_mark);
+    assert!(rekeyed.mean_mark > first.mean_mark);
     assert!(
         html.contains(&format!(
             "» : corrigé rectifié, bonne réponse {}",
@@ -315,9 +397,10 @@ fn a_doubtful_key_is_settled_in_one_click_and_undone_in_another() {
         )),
         "{html}"
     );
+    let was = format!("{:.1}", first.mean_mark.expect("mean")).replace('.', ",");
     assert!(
-        !html.contains(">Neutraliser</button>"),
-        "doubt settled: {html}"
+        html.contains(&format!(" · moyenne {was} → ")),
+        "the effect on the mean: {html}"
     );
 
     // A second decision on the same question replaces the first.
@@ -331,14 +414,131 @@ fn a_doubtful_key_is_settled_in_one_click_and_undone_in_another() {
         )),
         "{html}"
     );
+    assert!(!html.contains(">Neutraliser</button>"), "{html}");
     assert!(
         html.contains("aria-label=\"Annuler cette décision\""),
         "{html}"
     );
+    let report = report_html(&neutral, &paper, &before(&correction), Lang::Fr);
+    assert!(
+        report.contains("neutralisée : hors barème"),
+        "the decision shows in the report too: {report}"
+    );
 
     correction.undo("loops-3");
     let (undone, _) = view(&correction);
-    assert_eq!(undone, before);
+    assert_eq!(undone, first);
+}
+
+#[test]
+fn any_question_accepts_another_answer_as_well() {
+    let (paper, mut correction) = corrected();
+    let question = &paper.questions[0];
+    let wrong = question
+        .options
+        .iter()
+        .find(|o| !o.is_correct)
+        .expect("a wrong option");
+    let first = correction.report().expect("report");
+    correction.decide(mcq_analysis::decision::also(
+        &correction.adjustments,
+        &question.id,
+        &wrong.id,
+    ));
+    let after = correction.report().expect("report");
+    assert!(after.mean_mark >= first.mean_mark);
+    let html = question_html(&after, &paper, &question.id, &before(&correction));
+    assert!(html.contains("acceptée aussi"), "{html}");
+    assert!(
+        !html.contains(&format!("Accepter aussi {}", quoted(&wrong.text))),
+        "already accepted: {html}"
+    );
+}
+
+#[test]
+fn tables_sort_by_any_column_both_ways() {
+    let (paper, copies) = synthetic();
+    let report = analyse(&paper, synth::PAPER_ID, &copies);
+    let mut marks = mark_rows(&report);
+    sort_marks(&mut marks, Sort::default().toggle(1));
+    assert!(marks.windows(2).all(|w| w[0].mark <= w[1].mark));
+    sort_marks(&mut marks, Sort::default().toggle(1).toggle(1));
+    assert!(marks.windows(2).all(|w| w[0].mark >= w[1].mark));
+    sort_marks(&mut marks, Sort::default());
+    assert!(
+        marks
+            .windows(2)
+            .all(|w| w[0].name.to_lowercase() <= w[1].name.to_lowercase())
+    );
+
+    let mut questions = question_rows(&report, &paper);
+    assert_eq!(questions.len(), paper.questions.len());
+    assert!(questions.iter().all(|q| !q.statement.contains('$')));
+    sort_questions(&mut questions, Sort::default().toggle(2));
+    assert!(questions.windows(2).all(|w| w[0].success <= w[1].success));
+    sort_questions(&mut questions, Sort::default().toggle(6).toggle(6));
+    let ds: Vec<f64> = questions.iter().filter_map(|q| q.discrimination).collect();
+    assert!(ds.windows(2).all(|w| w[0] >= w[1]));
+    sort_questions(&mut questions, Sort::default());
+    assert!(questions.windows(2).all(|w| w[0].number < w[1].number));
+}
+
+#[test]
+fn a_correction_comes_back_as_it_was_left() {
+    let mut rng = TestRng(19);
+    let teacher = Identity::generate(&mut rng);
+    let (package, copies) = exam(&teacher, &mut rng, &["Alex Example", "Sam Sample"]);
+    let mut c = Correction::default();
+    c.add_file("exam.mcqpack", package, Some(&teacher));
+    c.add_file("a.mcqres", copies[0].clone(), Some(&teacher));
+    c.add_file("b.mcqres", copies[1].clone(), Some(&teacher));
+    let id = c.package.as_ref().expect("package").key.questions[0]
+        .id
+        .clone();
+    c.decide(Adjustment::neutralize(&id));
+    let kept = c.session();
+    assert!(!kept.is_empty());
+
+    let mut back = Correction::default();
+    back.restore(&kept, Some(&teacher));
+    assert!(back.restored);
+    assert_eq!(back.copies.len(), 2);
+    assert_eq!(back.adjustments, c.adjustments);
+    assert_eq!(back.report(), c.report());
+    assert!(back.refused.is_empty(), "{:?}", back.refused);
+
+    // Emptying keeps the paper and drops the copies and the decisions.
+    back.clear_copies();
+    assert!(back.copies.is_empty() && back.adjustments.is_empty());
+    assert!(back.package.is_some());
+    let mut again = Correction::default();
+    again.restore(&back.session(), Some(&teacher));
+    assert!(again.copies.is_empty() && again.package.is_some());
+
+    // Nothing to keep: nothing written.
+    assert!(Correction::default().session().is_empty());
+}
+
+#[test]
+fn a_paper_published_again_does_not_drop_the_copies_of_the_first() {
+    let mut rng = TestRng(23);
+    let teacher = Identity::generate(&mut rng);
+    let (first, copies) = exam(&teacher, &mut rng, &["Alex Example"]);
+    let (second, _) = exam(&teacher, &mut rng, &[]);
+    let mut c = Correction::default();
+    c.add_file("exam.mcqpack", first, Some(&teacher));
+    c.add_file("a.mcqres", copies[0].clone(), Some(&teacher));
+    c.add_file("exam (2).mcqpack", second, Some(&teacher));
+    assert_eq!(
+        c.package.as_ref().map(|p| p.file_name.as_str()),
+        Some("exam.mcqpack"),
+        "the copies answer the first publication"
+    );
+    assert_eq!(c.others.len(), 1);
+    assert_eq!(c.report().expect("report").students.len(), 1);
+    let aside = c.others[0].paper_id;
+    c.drop_other(aside);
+    assert!(c.others.is_empty());
 }
 
 /// The synthetic cohort with the rival on the doubtful key written as a formula and the trap as
@@ -365,26 +565,14 @@ fn synthetic_with_formula_and_code() -> (mcq_model::Paper, Vec<Copy>) {
 
 #[test]
 fn quoted_options_show_their_formulas_and_code() {
-    let html = render(|| {
-        let (paper, copies) = synthetic_with_formula_and_code();
-        let report = analyse(&paper, synth::PAPER_ID, &copies);
-        report_view(
-            &report,
-            &paper,
-            &FR,
-            Lang::Fr,
-            EventHandler::new(|_: ReportAction| {}),
-        )
-    });
+    let (paper, copies) = synthetic_with_formula_and_code();
+    let report = analyse(&paper, synth::PAPER_ID, &copies);
+    let html = report_html(&report, &paper, &[], Lang::Fr);
     let fraction = "<mfrac><mn>5</mn><mn>6</mn></mfrac>";
-    let accept = html
-        .find("Accepter «<span class=\"quoted\"><math")
-        .unwrap_or_else(|| panic!("formula in the button: {html}"));
-    assert!(html[accept..].contains(fraction), "{html}");
-    assert!(
-        html.contains("les meilleurs préfèrent «<span class=\"quoted\"><math"),
-        "{html}"
-    );
+    let rival = html
+        .find("le mieux réussi préfère «<span class=\"quoted\"><math")
+        .unwrap_or_else(|| panic!("formula in the sentence: {html}"));
+    assert!(html[rival..].contains(fraction), "{html}");
     // The shared confusion: code rendered, raw HTML from the paper shown as text.
     assert!(
         html.contains(&format!(
@@ -394,6 +582,11 @@ fn quoted_options_show_their_formulas_and_code() {
         "{html}"
     );
     assert!(!html.contains(r"\frac") && !html.contains("`7`"), "{html}");
+    let page = question_html(&report, &paper, "loops-3", &[]);
+    let accept = page
+        .find("Accepter aussi «<span class=\"quoted\"><math")
+        .unwrap_or_else(|| panic!("formula in the button: {page}"));
+    assert!(page[accept..].contains(fraction), "{page}");
 }
 
 #[test]
@@ -554,18 +747,10 @@ fn a_revision_sheet_points_to_the_theme_when_the_question_has_no_reference() {
 
 #[test]
 fn a_question_left_blank_reads_as_left_blank_not_missed() {
-    let html = render(|| {
-        let paper = small_paper();
-        let copy = small_copy(&paper, [&["q0-o0"], &[]]);
-        let report = analyse(&paper, [7; 16], std::slice::from_ref(&copy));
-        report_view(
-            &report,
-            &paper,
-            &FR,
-            Lang::Fr,
-            EventHandler::new(|_: ReportAction| {}),
-        )
-    });
+    let paper = small_paper();
+    let copy = small_copy(&paper, [&["q0-o0"], &[]]);
+    let report = analyse(&paper, [7; 16], std::slice::from_ref(&copy));
+    let html = report_html(&report, &paper, &[], Lang::Fr);
     assert!(
         html.contains("» · laissée vide par 100 % de la classe"),
         "{html}"

@@ -5,6 +5,8 @@
 use mcq_grade::Status;
 use mcq_model::{LogEntry, LogKind, Paper, Submission};
 
+use crate::decision::{self, Adjustment};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The student settled on an answer to a question (single answers: the click that moved the
@@ -65,10 +67,17 @@ impl Timeline {
     }
 }
 
-/// How the answer would be graded, with the same rule as the marks.
-fn graded(paper: &Paper, question_id: &str, selected: &[String]) -> Status {
+/// How the answer would be graded, with the same rule as the marks, options accepted as well
+/// included.
+fn graded(
+    paper: &Paper,
+    adjustments: &[Adjustment],
+    question_id: &str,
+    selected: &[String],
+) -> Status {
     paper.question(question_id).map_or(Status::Wrong, |q| {
-        mcq_grade::score(q, selected, paper.scoring).0
+        let ticks = decision::graded_ticks(q, adjustments, selected);
+        mcq_grade::score(q, &ticks, paper.scoring).0
     })
 }
 
@@ -108,6 +117,12 @@ fn click_end(paper: &Paper, log: &[LogEntry], start: usize) -> usize {
 
 /// The timeline of a copy, against the answer key in force.
 pub fn timeline(paper: &Paper, copy: &Submission) -> Timeline {
+    timeline_with(paper, &[], copy)
+}
+
+/// The timeline of a copy, `paper` being the key in force once `adjustments` applied: an option
+/// accepted as well reads as right.
+pub fn timeline_with(paper: &Paper, adjustments: &[Adjustment], copy: &Submission) -> Timeline {
     let mut out = Timeline {
         elapsed_seconds: copy.elapsed_seconds,
         ..Timeline::default()
@@ -160,11 +175,12 @@ pub fn timeline(paper: &Paper, copy: &Submission) -> Timeline {
                         question_id,
                     }
                 } else {
-                    let status = graded(paper, &question_id, &after);
+                    let status = graded(paper, adjustments, &question_id, &after);
                     // A change is judged on entirely right answers: partly right counts as wrong.
                     let right = status == Status::Correct;
                     let change = (!before.is_empty()).then(|| {
-                        let was_right = graded(paper, &question_id, &before) == Status::Correct;
+                        let was_right =
+                            graded(paper, adjustments, &question_id, &before) == Status::Correct;
                         match (was_right, right) {
                             (true, _) => Change::RightToWrong,
                             (false, true) => Change::WrongToRight,
