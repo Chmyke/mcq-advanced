@@ -26,6 +26,9 @@ section of a version as the notes of its GitHub release, and refuses a version w
 - The scoring reads the same in the settings, the student's instructions and the paper: what a
   question is worth, a wrong answer's cost out of 20, and whether guessing pays.
 - Results export as `marks.csv` with commas in English and `notes.csv` with semicolons in French.
+- The opening screen names the paper and shows whether it is an exam or practice. The Studio loads
+  a teacher key first, can lock it or change it on a shared computer, and keeps the correction in
+  progress while it is locked.
 
 ## 0.4.0
 
