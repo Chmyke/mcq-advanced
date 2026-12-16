@@ -1,9 +1,18 @@
 # MCQ Advanced
 
+<p>
+  <img src="packaging/icons/mcq-studio.svg" alt="MCQ Advanced Studio icon: a blue tile with a pencil and bars" width="56">
+  <img src="packaging/icons/mcq-candidate.svg" alt="MCQ Advanced Candidate icon: a green tile with ticked boxes" width="56">
+</p>
+
 Free and open-source multiple-choice quizzes, with a class analysis that tells you what your
 students know. A teacher writes a quiz, the editor points out badly written questions as they are
 typed, students take it on any device without an account, and the teacher drops their copies in to
 get the marks, the class statistics and what to teach again, theme by theme.
+
+<p align="center"><img src="https://mickaelmancini.com/mcq-advanced/media/analysis-en.gif" alt="The Studio marks 32 fictional copies: 32 copies, mean 11.2 out of 20, median 11.7, standard deviation 4.6, a histogram of the marks and a fair reliability. Then the topics to teach again (Programming, 41 % success) and the shared confusions scroll by. The page of question 2 shows that 69 % of the class chose 5/6 while the key says 1/6; one click on &quot;Make 5/6 the key&quot; re-marks every copy and the mean goes from 11.2 to 12.0 out of 20."></p>
+<p align="center"><em>32 copies marked, a wrong key spotted and fixed: every mark changes at once.
+Real app, fictional class.</em></p>
 
 **Ready to use.** The Studio (writing, publishing, correcting and class analysis) and the candidate
 program (taking the quiz, also called the player) run in the browser, with nothing to install, and as desktop programs for Windows
@@ -17,7 +26,9 @@ their SHA-256.
 [Studio](https://mickaelmancini.com/mcq-advanced/studio/), publishes it, and shows how students
 take it in the [player](https://mickaelmancini.com/mcq-advanced/player/) and send their copy back.
 The [sample class](https://mickaelmancini.com/mcq-advanced/studio/?demo=teacher&lang=en) opens the
-analysis of 32 fictional copies. The rest of this page is for developers.
+analysis of 32 fictional copies. The images on this page come from the
+[website](https://mickaelmancini.com/mcq-advanced/en/), recorded from the real app by
+`tools/site-media.mjs`. The rest of this page is for developers.
 
 ## What it does
 
@@ -37,6 +48,17 @@ analysis of 32 fictional copies. The rest of this page is for developers.
 - A printable revision sheet per student, and `notes.csv`, `themes.csv`, `questions.csv` for any
   spreadsheet.
 
+<table>
+  <tr>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/questions-en.webp" alt="The &quot;All the questions&quot; table: for each, the success with its bar, partly right, blank, the wrong answer chosen most and the discrimination D. Question 2 is red: minus 0.50, reversed, key to check."><br><em>Every question. Sortable by any column; D says whether the question separates students well, and turns red when the key looks wrong.</em></td>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/sheet-en.webp" alt="Revision sheet of Hugo F., 15 out of 20: his three topics acquired at 75 %, then his mistakes. On question 2, whose key is being checked, the sheet tells him to ask in class; on question 7, his answer, the right one, the working and the rule to remember."><br><em>One sheet per student. Their mistakes, the right answer explained and the rule to remember.</em></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/timeline-en.webp" alt="Timeline of Hugo F.&#x27;s copy, handed in after 8 minutes 07: one answer change, 9 exits from the exam window for 4 minutes away, a coloured strip, then each answer and each exit to the second."><br><em>The timeline of a copy. Every answer, every change of mind, every exit from the exam window.</em></td>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/anomalies-en.webp" alt="Copies to look at closely: Elena V. and Milo Q. have the same answers, 9 identical mistakes among them; Hugo F. left the exam window 9 times; Rose C. went 7 minutes over the time limit."><br><em>Copies to look at closely. Facts, not accusations: yours to talk over with the student.</em></td>
+  </tr>
+</table>
+
 **Writing (for the teacher)**
 - Single and multiple correct answers, true or false, an explanation per answer shown in the
   correction, the rule to remember, where to revise, themes, levels, formulas, coloured code,
@@ -50,12 +72,23 @@ analysis of 32 fictional copies. The rest of this page is for developers.
 - Imports Moodle GIFT, Moodle XML, Aiken and CSV banks; exports Moodle XML and a paper to print
   without answers; a prompt turns a course into a draft with any AI.
 
+<p align="center"><img src="https://mickaelmancini.com/mcq-advanced/media/write-en.gif" alt="In the Studio, &quot;What is the capital of Australia?&quot; is typed, then four answers, one of them long: &quot;Canberra, chosen in 1908 as a compromise between Sydney and Melbourne&quot;. Once Canberra is ticked, the validator warns that the correct answer is 7.7 times longer than the others and that students often spot the longest one. The answer is shortened to &quot;Canberra&quot;: the warning goes away and the student preview follows."></p>
+<p align="center"><em>A correct answer that is too long gives itself away: the validator says so, and goes quiet once
+it is fixed.</em></p>
+
 **Taking the quiz (for the student)**
 - In the browser on any device, offline once loaded, or on the desktop.
 - Keyboard navigation, flags for review, an overview bar, autosave and resume after a crash, the
   number of boxes to tick, time warnings.
 - Practice mode with the correction at once and a new try; in an exam, the correction opens with
   the teacher's end code.
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/student-en.gif" alt="A student opens the demo quiz, may pick extra time, answers the six questions (with one classic mistake: it is warmer in summer because the Earth would be closer to the Sun) and hands in. They get 16.7 out of 20, their success per topic, then the correction of their mistake: their choice crossed out, the right answer, the explanation and the rule to remember."><br><em>The student's side. Take the exam, hand in, then read the correction: each mistake explained, with the rule to remember.</em></td>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/paper-en.webp" alt="The Studio&#x27;s printed paper: title, a line for the name, instructions and scoring, then the questions with their tick boxes, the fraction 1/2 + 1/3 and the figure of a right triangle."><br><em>Or on paper. The same quiz, ready to print or save as PDF, with its answer key apart.</em></td>
+  </tr>
+</table>
 
 **Security, without a server**
 - The quiz is signed by the teacher and encrypted; it opens with a code given at the start.
@@ -198,6 +231,12 @@ teacher clears them. Each student gets a printable revision sheet; `notes.csv`,
 The website offers two downloads for Windows and Linux (x64): the teacher's, with the Studio and
 the candidate program (MCQ Advanced Candidate, the desktop player), and the candidate's, with the
 candidate program alone, for students who only take papers.
+
+| | Download | Programs |
+|---|---|---|
+| <img src="packaging/icons/mcq-studio.svg" alt="" width="40"> | **Teacher** | MCQ Advanced Studio (write, publish, correct, analyse) and MCQ Advanced Candidate |
+| <img src="packaging/icons/mcq-candidate.svg" alt="" width="40"> | **Candidate** | MCQ Advanced Candidate alone (take a paper, hand in the copy) |
+
 Each build lists the licenses of the crates it links in its own notices:
 `packaging/windows/THIRD-PARTY-NOTICES.txt` and `packaging/linux/THIRD-PARTY-NOTICES.txt`, kept
 current by `tools/notices.ps1` like the web one.
