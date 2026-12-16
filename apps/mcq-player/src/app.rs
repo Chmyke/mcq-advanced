@@ -64,6 +64,14 @@ pub fn App() -> Element {
     let mut resumed = use_signal(|| false);
     // The sealed copy went to a file this time; until then the teacher does not have it.
     let mut copy_saved = use_signal(|| false);
+    // Remembered with the handed-in copy, so a reload does not say it is still missing.
+    use_effect(move || {
+        if copy_saved()
+            && let Some(s) = session.peek().as_ref().filter(|s| s.submitted)
+        {
+            platform::remember_copy_out(&platform::save_key(&s.paper_id, &s.student_name), true);
+        }
+    });
     let mut erased = use_signal(|| false);
     // Dark unless the student picks light; the pick is remembered on this device.
     let mut dark = use_signal(|| true);
@@ -887,6 +895,7 @@ pub fn App() -> Element {
             };
             let actions = crate::review::ResultActions {
                 has_copy: sealed.read().is_some(),
+                copy_saved: copy_saved(),
                 can_share: shareable(),
                 shared: shared(),
                 practice: o.header.practice,
@@ -915,6 +924,8 @@ pub fn App() -> Element {
                     let fresh = Session::new(&o.paper, old.paper_id, &old.student_name);
                     save(&fresh);
                     let key = platform::save_key(&old.paper_id, &old.student_name);
+                    // The new attempt is not saved yet, whatever the last one was.
+                    platform::remember_copy_out(&key, false);
                     let title = o.paper.title.clone();
                     spawn(async move {
                         platform::remember_in_progress(&key, &title).await;
@@ -1154,6 +1165,13 @@ async fn begin_copy(mut b: Begin, package: Rc<Loaded>, typed_name: String, start
     b.erase_asking.set(false);
     let current = restored.unwrap_or(fresh);
     let done = current.submitted;
+    // A copy already saved before the reload is not asked for again (V2-08); a new attempt
+    // under the same name starts unsaved.
+    if done && platform::copy_out(&key).await {
+        b.copy_saved.set(true);
+    } else if !done {
+        platform::remember_copy_out(&key, false);
+    }
     if done {
         // Reopened after handing in: sealed again, so the copy can be saved again.
         let copy = current.clone().submit();

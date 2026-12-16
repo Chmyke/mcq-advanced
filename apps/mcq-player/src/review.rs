@@ -27,6 +27,8 @@ pub fn correction_on_hand_in(header: &PackageHeader) -> bool {
 pub struct ResultActions {
     /// A sealed copy exists and can be saved (again).
     pub has_copy: bool,
+    /// The copy already went out as a file: the button says "again" only then.
+    pub copy_saved: bool,
     /// The paper came from a link that others can open.
     pub can_share: bool,
     /// What the last share did, read out to the student.
@@ -68,7 +70,8 @@ pub fn result_actions(
                         onclick: move |_| on.call(ResultAction::Retry) }
                 }
                 if actions.has_copy {
-                    IconButton { icon: Icon::Download, label: t.save_again, tip: t.save_again, shown: true,
+                    IconButton { icon: Icon::Download, label: if actions.copy_saved { t.save_again } else { t.save_copy },
+                        tip: if actions.copy_saved { t.save_again } else { t.save_copy }, shown: true,
                         onclick: move |_| on.call(ResultAction::SaveCopy) }
                 }
                 if actions.can_share {
@@ -347,15 +350,13 @@ pub fn paper_numbers(full: &Paper, session: &Session) -> Option<Vec<Option<usize
     shuffled.then_some(numbers)
 }
 
-/// "Question 3 · no. 7 in the paper", or "Question 3" when the order is the paper's.
-fn question_title(full: &Paper, session: &Session, index: usize, t: &Texts) -> String {
+/// "Question 7": the teacher's number, the one the class and the revision sheet speak of,
+/// even when the student met it third. Its place on screen is the student's own order.
+pub fn question_title(full: &Paper, session: &Session, index: usize, t: &Texts) -> String {
     let number = paper_numbers(full, session)
         .and_then(|n| n.get(index).copied().flatten())
-        .map(|n| crate::texts::fill(t.paper_number, &[("n", n.to_string())]));
-    match number {
-        Some(n) => format!("{} {} · {n}", t.question, index + 1),
-        None => format!("{} {}", t.question, index + 1),
-    }
+        .unwrap_or(index + 1);
+    format!("{} {number}", t.question)
 }
 
 /// What an option of the correction says about the student's box.

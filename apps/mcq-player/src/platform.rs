@@ -86,13 +86,37 @@ pub async fn seconds_since_stamp(key: &str) -> u32 {
     seconds.clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
-/// Removes `key` and its stamp.
+/// Marks the handed-in copy saved under `key` as gone out as a file, so a reload does not ask
+/// for it again; `false` forgets it, for a new attempt under the same key.
+pub fn remember_copy_out(key: &str, out: bool) {
+    if out {
+        storage_set(&format!("{key}-out"), "1");
+    } else {
+        storage_remove_one(&format!("{key}-out"));
+    }
+}
+
+/// Whether the handed-in copy saved under `key` already went out as a file.
+pub async fn copy_out(key: &str) -> bool {
+    storage_get(&format!("{key}-out")).await.is_some()
+}
+
+fn storage_remove_one(key: &str) {
+    if !script_safe(key) {
+        return;
+    }
+    let _ = document::eval(&format!(
+        "try {{ localStorage.removeItem('{key}'); }} catch (e) {{}}"
+    ));
+}
+
+/// Removes `key`, its stamp and its saved mark.
 pub fn storage_remove(key: &str) {
     if !script_safe(key) {
         return;
     }
     let _ = document::eval(&format!(
-        "try {{ localStorage.removeItem('{key}'); localStorage.removeItem('{key}-at'); }} catch (e) {{}}"
+        "try {{ localStorage.removeItem('{key}'); localStorage.removeItem('{key}-at'); localStorage.removeItem('{key}-out'); }} catch (e) {{}}"
     ));
 }
 

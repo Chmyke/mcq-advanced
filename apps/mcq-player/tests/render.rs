@@ -242,7 +242,7 @@ fn practice_and_correction_show_the_answers_after_hand_in() {
         html.contains("Ripening reveals the yellow pigments."),
         "{html}"
     );
-    assert!(html.contains("(ticked, right)"), "{html}");
+    assert!(html.contains("(you ticked this: right)"), "{html}");
     assert!(
         html.contains("Total: 1 of 3 points, that is 6.7 / 20."),
         "{html}"
@@ -567,7 +567,7 @@ fn the_revision_sheet_is_a_printable_page() {
     assert!(page.contains("<th>Thème</th>"), "{page}");
     assert!(page.contains("Mes erreurs (3)"), "{page}");
     assert!(
-        page.contains("(oubliée"),
+        page.contains("bonne réponse oubliée)"),
         "a missed right answer is named: {page}"
     );
     assert!(page.contains("<pre><code>"), "code stays code: {page}");
@@ -800,6 +800,7 @@ fn the_correction_opens_with_save_and_share_first() {
         result_actions(
             &ResultActions {
                 has_copy: true,
+                copy_saved: true,
                 can_share: true,
                 shared: Some(Lang::Fr.texts().share_copied),
                 practice: true,
@@ -824,7 +825,9 @@ fn the_correction_opens_with_save_and_share_first() {
             EventHandler::new(|_| {}),
         )
     });
-    assert!(save_only.contains("Save my copy again"), "{save_only}");
+    // V1-13: never "again" for a copy that was never saved.
+    assert!(!save_only.contains("Save my copy again"), "{save_only}");
+    assert!(save_only.contains(Lang::En.texts().save_copy), "{save_only}");
     assert!(!save_only.contains("Share this paper"), "{save_only}");
     let nothing = render(|| {
         result_actions(
@@ -1327,6 +1330,16 @@ fn the_correction_marks_missed_answers_apart_and_counts_points() {
         .enumerate()
         .all(|(k, i)| full.questions.get(k).is_some_and(|q| q.id == i.question_id));
     assert_eq!(numbers.is_none(), in_order);
+    // V2-19: one number only, the teacher's.
+    let teacher = full
+        .questions
+        .iter()
+        .position(|q| q.id == "code-sum-of-squares")
+        .map_or(0, |p| p + 1);
+    assert_eq!(
+        mcq_player::review::question_title(&full, &session, at, Lang::Fr.texts()),
+        format!("Question {teacher}")
+    );
     let html = render(move || {
         let mut state = mcq_player::review::ReviewState::opening(&session, &result);
         state.apply(mcq_player::review::ReviewAction::Go(at), &session, &result);
