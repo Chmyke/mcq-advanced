@@ -9,6 +9,15 @@
 .status-line .saved { margin-left: auto; }
 /* The bar's menus sit at its right end: they open leftwards, inside the window. */
 .studio-top .menu-list { left: auto; right: 0; }
+/* The paper's title gives way first: cut to its room (whole in its tip), the bar keeps its layout. */
+.studio-top .brand { flex: 1 1 8rem; min-width: 0; display: flex; white-space: nowrap; }
+.studio-top .brand-name { flex: none; }
+.studio-top .paper-title { margin-left: .35em; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The banner of the last gesture, with its way back. */
+.status-line .announce { display: inline-flex; align-items: center; gap: .6rem; }
+.status-line .announce button.link { font-weight: 600; }
+/* The sticky parts start under the bar, whatever its height (measured by the page script). */
+html { scroll-padding-top: calc(var(--studio-bar, 4.2rem) + .5rem); }
 
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; }
 .segmented button { border: none; border-radius: 0; padding: .35rem .8rem; }
@@ -41,13 +50,19 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 
 /* Write: the list by theme, the editor in the middle, the preview under it. */
 .write { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 1rem; align-items: start; }
-.question-list { position: sticky; top: 4.2rem; max-height: calc(100vh - 5rem); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: .5rem; }
+.question-list { position: sticky; top: calc(var(--studio-bar, 4.2rem) + .5rem); max-height: calc(100vh - var(--studio-bar, 4.2rem) - 1rem); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: .5rem; }
 .theme-group + .theme-group { border-top: 1px solid var(--border); margin-top: .4rem; padding-top: .4rem; }
 .theme-group { border-radius: 8px; }
 .theme-group.drop-target { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -2px; }
 .q-item[draggable="true"] { cursor: grab; }
 .theme-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .2rem .3rem; }
-.theme-head h2 { font-size: .95em; }
+.theme-head h2 { font-size: .95em; margin-right: auto; overflow-wrap: anywhere; }
+.theme-head input.theme-name { margin: 0; padding: .2rem .4rem; flex: 1; min-width: 0; font-weight: 600; }
+/* Buttons that say what they do at every width: the label stays beside the icon. */
+.labelled [data-icon] > .label, [data-icon].labelled > .label { display: inline; font-size: inherit; font-weight: inherit; }
+.labelled [data-icon], [data-icon].labelled { flex-direction: row; gap: .35em; padding: .35rem .6rem; }
+.list-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem .9rem; margin: .5rem .3rem .2rem; padding: .4rem 0 0; border-top: 1px solid var(--border); font-size: .82em; color: var(--muted); }
+.list-legend li { display: inline-flex; align-items: center; gap: .35rem; }
 .question-list ol { list-style: none; margin: 0; padding: 0; }
 .q-item { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left; border: 1px solid transparent; background: none; padding: .35rem .45rem; border-radius: 8px; }
 .q-item:hover { border-color: var(--border); }
@@ -87,6 +102,15 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .answer input[type="checkbox"], .answer input[type="radio"] { width: 1.2em; height: 1.2em; margin-top: .65rem; accent-color: var(--ok); flex: none; }
 .answer.correct { border-color: var(--ok); }
 .explanation-text { font-size: .9em; }
+/* Who reads a field, on its label: the student in the correction, or nobody but the author. */
+.field-label { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; margin-top: .4rem; }
+.field-label label { margin-top: 0; }
+.pill { display: inline-flex; align-items: center; gap: .3rem; font-size: .78em; font-weight: 600; border-radius: 999px; padding: .1rem .55rem; }
+.pill .glyph { width: 1em; height: 1em; }
+.pill.seen { color: var(--accent); background: var(--accent-soft); }
+.pill.private { color: var(--muted); border: 1px solid var(--border); }
+.answer-texts .field-label { margin-top: .2rem; }
+.answer-texts .field-label label { font-size: .82em; color: var(--muted); }
 .issues { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .3rem; }
 .class-answers { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .35rem; }
 .class-answers li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) minmax(4rem, 10rem) 5.5rem; gap: .6rem; align-items: center; }
@@ -97,14 +121,23 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .class-figure { font-variant-numeric: tabular-nums; text-align: right; }
 .class-answers li > .class-figure.muted { grid-column: 3 / 5; text-align: left; }
 .issue { border-left: 4px solid var(--border); padding: .3rem .6rem; background: var(--bg); border-radius: 0 6px 6px 0; font-size: .92em; }
-.issue.error { border-left-color: var(--ko); } .issue.warning { border-left-color: var(--part); } .issue.info { border-left-color: var(--accent); }
-.issue-level { font-weight: 700; margin-right: .5rem; }
+.issue.error { border-left-color: var(--ko); } .issue.warning { border-left-color: var(--part); } .issue.info { border-left-color: var(--border); }
+/* Advice is not a fault: blue, with a circled i, never the warning's triangle. */
+.issue.advice { border-left-color: var(--accent); }
+.issue.advice .issue-level { color: var(--accent); }
+.issue-level { font-weight: 700; margin-right: .5rem; display: inline-flex; align-items: center; gap: .3rem; }
+.issue-level .glyph { width: 1.05em; height: 1.05em; }
+.issue.error .issue-level { color: var(--ko); }
+.issue-setting { margin-left: .6rem; padding: 0; }
+.scoring-sentence { margin: .6rem 0 0; }
+.menu-list .menu-separated { border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; }
 .issue-code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; color: var(--muted); }
 .ok-note { color: var(--ok); }
 
 .preview { margin-top: 1rem; }
 .preview-bar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: .5rem; }
 .preview-bar h2 { margin-right: auto; }
+.preview .review { margin: 0; }
 .app.preview-frame { min-height: 0; border: 1px dashed var(--border); border-radius: 14px; padding: 1rem; font-size: 16px; }
 .app.preview-frame.phone { max-width: 360px; margin: 0 auto; padding: .6rem; }
 
@@ -184,7 +217,7 @@ body.dropping .studio-main { outline: 3px dashed var(--accent); outline-offset: 
 /* Wide screens: the student preview stays beside the question being written. */
 @media (min-width: 85rem) {
   .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 26rem); gap: 1rem; align-items: start; }
-  .workspace > .preview { margin-top: 0; position: sticky; top: 4.5rem; }
+  .workspace > .preview { margin-top: 0; position: sticky; top: calc(var(--studio-bar, 4.2rem) + .5rem); }
 }
 
 .welcome-studio { max-width: 90rem; margin: .75rem auto 0; }
@@ -193,6 +226,7 @@ body.dropping .studio-main { outline: 3px dashed var(--accent); outline-offset: 
 .welcome-ways .way p { margin: 0; }
 details.advanced { margin: .6rem 0 0; }
 details.advanced > summary { cursor: pointer; color: var(--muted); }
+details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.15em; }
 
 @media (max-width: 900px) {
   /* The tool bar scrolls away on a small screen; the status alone stays at the top. */

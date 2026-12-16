@@ -332,8 +332,13 @@ fn check_stem(question: &Question, out: &mut Out) {
             ),
         );
     }
-    // A true or false question judges a statement: it asks nothing by nature.
-    if !question.is_true_false() && !stem.contains('?') && !stem.trim_end().ends_with(':') {
+    // A true or false question judges a statement: it asks nothing by nature. An instruction
+    // ("Solve...", "Calculez...") asks as plainly as a question mark.
+    if !question.is_true_false()
+        && !stem.contains('?')
+        && !stem.trim_end().ends_with(':')
+        && !text::gives_instruction(&stem)
+    {
         out.warn(
             "MISSING_QUESTION",
             at(question),
@@ -553,14 +558,14 @@ fn check_feedback(paper: &Paper, question: &Question, out: &mut Out) {
         .filter(|o| o.explanation.trim().is_empty())
         .count();
     if !question.options.is_empty() && missing == question.options.len() {
-        out.warn(
+        out.info(
             "NO_EXPLANATION",
             at(question),
             "No option is explained: the student sees right or wrong without knowing why.",
             "Aucune réponse n'est expliquée : le candidat voit juste ou faux sans savoir pourquoi.",
         );
     } else if missing > 0 {
-        out.warn(
+        out.info(
             "PARTIAL_EXPLANATION",
             at(question),
             format!(
@@ -580,7 +585,7 @@ fn check_feedback(paper: &Paper, question: &Question, out: &mut Out) {
         );
     }
     if question.rule.trim().is_empty() {
-        out.warn(
+        out.info(
             "NO_RULE",
             at(question),
             "No rule to remember: add `RULE:`.",
@@ -591,7 +596,7 @@ fn check_feedback(paper: &Paper, question: &Question, out: &mut Out) {
         && let Some(theme) = paper.theme(&question.theme_id)
         && theme.course_ref.trim().is_empty()
     {
-        out.warn(
+        out.info(
             "NO_COURSE_REF",
             at(question),
             "Nowhere to revise: add `COURSE:` to the theme or `REVIEW:` to the question.",
@@ -600,8 +605,10 @@ fn check_feedback(paper: &Paper, question: &Question, out: &mut Out) {
     }
 }
 
+/// The length a student sees: a formula counts as its reading (`$\sqrt{49}$` as `√49`), not as
+/// its source.
 fn visible_len(text: &str) -> usize {
-    text.trim().chars().count()
+    mcq_math::readable(text).trim().chars().count()
 }
 
 /// The correct answer of a single-answer question; `None` for multiple-answer ones, where

@@ -1,14 +1,13 @@
 //! The Settings space: what the paper's header holds, and its themes.
 
 use dioxus::prelude::*;
-use mcq_edit::ops;
-use mcq_model::{INTERFACE_LANGUAGES, Issue, Scoring};
+use mcq_model::{INTERFACE_LANGUAGES, Issue, Paper, Scoring};
 
-use mcq_player::icon::{Icon, IconButton};
+use mcq_player::icon::{Glyph, Icon, IconButton};
 
-use crate::editor::issue_list;
+use crate::editor::{ANSWER_COUNT_FIELD, issue_list, private_label};
 use crate::state::{self, Studio};
-use crate::texts::Texts;
+use crate::texts::{Lang, Texts, fill};
 
 /// `0,25` and `0.25` both read as a quarter; anything else as zero.
 fn number(text: &str) -> f32 {
@@ -58,6 +57,60 @@ fn offer_language(languages: &mut Vec<String>, tag: &str, offered: bool) {
     }
 }
 
+/// Up to two decimals, without trailing zeros, with the language's decimal separator:
+/// `0.625` reads `0,63` in French.
+fn decimal(value: f32, lang: Lang) -> String {
+    // Halves round up, as a teacher rounds: 0.625 is 0.63, not the 0.62 of a tie to even.
+    let text = format!("{:.2}", (value * 100.0).round() / 100.0);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    match lang {
+        Lang::Fr => text.replace('.', ","),
+        Lang::En => text.to_string(),
+    }
+}
+
+/// What the scoring settings mean for the mark out of 20, as the teacher sets them: what a
+/// question is worth, how a question with several answers counts, what a mistake and a blank
+/// cost. The penalties are in points of a question, as typed, and out of 20, as the mark reads.
+pub fn scoring_sentence(paper: &Paper, t: &Texts) -> String {
+    let n = paper.questions.len();
+    let scale = 20.0 / n.max(1) as f32;
+    let mut parts = Vec::new();
+    if n > 0 {
+        parts.push(fill(
+            t.scoring_value,
+            &[("n", n.to_string()), ("value", decimal(scale, t.lang))],
+        ));
+    }
+    parts.push(
+        match paper.scoring {
+            Scoring::AllOrNothing => t.scoring_rule_all,
+            Scoring::Partial => t.scoring_rule_partial,
+        }
+        .to_string(),
+    );
+    let cost = |points: f32, costs: &str, free: &str| {
+        if points > 0.0 {
+            fill(
+                costs,
+                &[
+                    ("p", decimal(points, t.lang)),
+                    ("p20", decimal(points * scale, t.lang)),
+                ],
+            )
+        } else {
+            free.to_string()
+        }
+    };
+    parts.push(cost(paper.penalty, t.scoring_wrong, t.scoring_wrong_free));
+    parts.push(cost(
+        paper.unanswered_penalty,
+        t.scoring_blank,
+        t.scoring_blank_free,
+    ));
+    parts.join(" ")
+}
+
 pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element {
     let s = studio.read();
     let paper = &s.project.paper;
@@ -74,6 +127,7 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
         })
         .collect();
     let partial = paper.scoring == Scoring::Partial;
+    let scoring = scoring_sentence(paper, t);
     rsx! {
         div { class: "settings",
             fieldset { class: "card",
@@ -109,7 +163,7 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
                     }
                     p { id: "p-languages-hint", class: "muted", "{t.paper_languages_hint}" }
                 }
-                label { r#for: "p-notes", "{t.notes}" }
+                {private_label("p-notes", t.notes, t)}
                 textarea { id: "p-notes", rows: "3", value: "{paper.notes}",
                     oninput: move |e| studio.write().edit_paper(|p| p.notes = e.value().lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")) }
             }
@@ -135,6 +189,8 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
                 label { r#for: "p-blank", "{t.unanswered_penalty}" }
                 input { id: "p-blank", r#type: "number", min: "0", step: "0.05", class: "short", value: "{paper.unanswered_penalty}",
                     onchange: move |e| studio.write().edit_paper(|p| p.unanswered_penalty = number(&e.value())) }
+                // What the settings mean for the mark, in sentences, as they change.
+                p { class: "muted scoring-sentence", role: "status", "{scoring}" }
             }
             fieldset { class: "card",
                 legend { "{t.settings_exam}" }
@@ -149,7 +205,7 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
                     "{t.shuffle_options}"
                 }
                 label { class: "check",
-                    input { r#type: "checkbox", checked: paper.show_answer_count,
+                    input { id: ANSWER_COUNT_FIELD, r#type: "checkbox", checked: paper.show_answer_count,
                         onchange: move |e| studio.write().edit_paper(|p| p.show_answer_count = e.checked()) }
                     "{t.show_answer_count}"
                 }
@@ -174,29 +230,29 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
                         }
                         div { class: "block-actions",
                             IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_theme_up,
-                                onclick: { let id = id.clone(); move |_| studio.write().edit_paper(|p| { ops::move_theme(p, &id, true); }) } }
+                                onclick: { let id = id.clone(); move |_| studio.write().move_theme(&id, true) } }
                             IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_theme_down,
-                                onclick: { let id = id.clone(); move |_| studio.write().edit_paper(|p| { ops::move_theme(p, &id, false); }) } }
+                                onclick: { let id = id.clone(); move |_| studio.write().move_theme(&id, false) } }
                             IconButton { icon: Icon::Trash, label: t.delete, tip: t.remove_theme, disabled: used,
-                                onclick: { let id = id.clone(); move |_| studio.write().edit_paper(|p| { ops::remove_theme(p, &id); }) } }
+                                onclick: { let id = id.clone(); move |_| studio.write().remove_theme(&id) } }
                         }
                     }
                 }
-                IconButton { icon: Icon::Plus, label: t.add_theme, tip: t.tip_add_theme, onclick: move |_| studio.write().edit_paper(|p| { ops::add_theme(p, t.new_theme); }) }
+                IconButton { icon: Icon::Plus, label: t.add_theme, tip: t.tip_add_theme, onclick: move |_| { studio.write().add_theme(t.new_theme); } }
             }
             section { class: "card",
                 h2 { "{t.paper_findings}" }
                 if !advice.is_empty() {
                     ul { class: "issues",
                         for (code, n) in advice {
-                            li { key: "{code}", class: "issue warning",
-                                span { class: "issue-level", "{t.severity_advice}" }
-                                span { {crate::texts::fill(t.advice_summary(code), &[("n", n.to_string())])} }
+                            li { key: "{code}", class: "issue advice",
+                                span { class: "issue-level", Glyph { icon: Icon::Info } "{t.severity_advice}" }
+                                span { {fill(t.advice_summary(code), &[("n", n.to_string())])} }
                             }
                         }
                     }
                 }
-                {issue_list(&general, t, Some(paper))}
+                {issue_list(&general, t, Some(paper), Some(studio))}
             }
         }
     }
@@ -204,7 +260,42 @@ pub fn settings_space(mut studio: Signal<Studio>, t: &'static Texts) -> Element 
 
 #[cfg(test)]
 mod tests {
-    use super::{endonym, language_choices, number, offer_language};
+    use super::{endonym, language_choices, number, offer_language, scoring_sentence};
+    use crate::texts::{EN, FR};
+    use mcq_model::{Paper, Question, Scoring};
+
+    #[test]
+    fn the_scoring_reads_as_sentences_out_of_20() {
+        let mut paper = Paper::new();
+        paper.questions = vec![Question::default(); 8];
+        paper.penalty = 0.25;
+        let fr = scoring_sentence(&paper, &FR);
+        assert!(
+            fr.contains("Avec 8 questions, chacune vaut 2,5 / 20."),
+            "{fr}"
+        );
+        assert!(fr.contains("Tout ou rien"), "{fr}");
+        assert!(
+            fr.contains("Une réponse fausse coûte 0,25 point de question, soit 0,63 / 20."),
+            "{fr}"
+        );
+        assert!(
+            fr.contains("Une question sans réponse ne coûte rien."),
+            "{fr}"
+        );
+        paper.scoring = Scoring::Partial;
+        paper.penalty = 0.0;
+        paper.unanswered_penalty = 0.5;
+        paper.questions.truncate(1);
+        let en = scoring_sentence(&paper, &EN);
+        assert!(
+            en.contains("With 1 question, each is worth 20 / 20."),
+            "{en}"
+        );
+        assert!(en.contains("Partial credit"), "{en}");
+        assert!(en.contains("A wrong answer costs nothing."), "{en}");
+        assert!(en.contains("that is 10 / 20."), "{en}");
+    }
 
     #[test]
     fn the_paper_language_is_picked_and_an_unusual_one_kept() {

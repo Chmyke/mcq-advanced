@@ -74,7 +74,8 @@ fn the_editor_shows_them_under_the_advice() {
         let off = use_signal(|| false);
         let notice = use_signal(|| None::<String>);
         let t = mcq_studio::texts::texts(Lang::Fr);
-        mcq_studio::editor::write_space(studio, t, off, notice, off, off, Some(&class))
+        let preview = mcq_studio::preview::use_preview(off);
+        mcq_studio::editor::write_space(studio, t, off, notice, preview, Some(&class))
     }
     let mut dom = VirtualDom::new(Harness);
     dom.rebuild_in_place();

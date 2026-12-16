@@ -41,14 +41,14 @@ fn Harness() -> Element {
     });
     let recording = use_signal(|| false);
     let notice = use_signal(|| None::<String>);
-    let phone = use_signal(|| false);
     let dark = use_signal(|| true);
+    let preview = mcq_studio::preview::use_preview(dark);
     let identity = use_signal(|| None);
     let done = use_signal(|| None);
     let publishing = use_signal(publish::Publishing::default);
     let space = studio.read().space;
     match space {
-        Space::Write => editor::write_space(studio, &EN, recording, notice, phone, dark, None),
+        Space::Write => editor::write_space(studio, &EN, recording, notice, preview, None),
         Space::Settings => settings::settings_space(studio, &FR),
         Space::Publish => {
             rsx! { publish::PublishSpace { studio, identity, done, publishing, t: &FR } }
@@ -73,8 +73,14 @@ fn the_list_groups_questions_by_theme_with_their_state() {
     assert!(colours < loops, "themes in paper order");
     assert!(html.contains("q-item current"), "{html}");
     // The sample has no error: every question shows a state, none in red.
-    assert_eq!(html.matches("class=\"dot ").count(), 3, "{html}");
-    assert!(!html.contains("dot error"), "{html}");
+    // Three questions, and the three shapes of the legend under the list.
+    assert_eq!(html.matches("class=\"dot ").count(), 6, "{html}");
+    assert!(html.contains("list-legend"), "{html}");
+    assert_eq!(
+        html.matches("dot error").count(),
+        1,
+        "the legend alone: {html}"
+    );
 }
 
 #[test]
@@ -109,7 +115,7 @@ fn a_multiple_answer_question_edits_with_checkboxes_and_previews_as_students_see
     let html = render(|s| s.select("code-sum-of-squares"));
     let editor = &html[..html.find("class=\"preview\"").expect("preview")];
     assert!(
-        editor.contains("aria-pressed=\"true\">Multiple answers"),
+        editor.contains("aria-pressed=\"true\">Several answers"),
         "{editor}"
     );
     assert_eq!(editor.matches("type=\"checkbox\"").count(), 4, "{editor}");
@@ -135,7 +141,11 @@ fn the_validator_speaks_next_to_the_question() {
         });
     });
     assert!(html.contains("NO_CORRECT_OPTION"), "{html}");
-    assert!(html.contains("dot error"), "{html}");
+    assert_eq!(
+        html.matches("dot error").count(),
+        2,
+        "the question and the legend: {html}"
+    );
     assert!(html.contains("lint-rules.md"), "link to the guide");
 }
 
@@ -238,7 +248,7 @@ fn the_formula_button_adds_a_formula_the_preview_shows_at_once() {
     });
     let editor = &html[..html.find("class=\"preview\"").expect("preview")];
     assert!(editor.contains("aria-label=\"Add a formula\""), "{editor}");
-    assert!(editor.contains("$$x^2$$ on their own line"), "{editor}");
+    assert!(editor.contains("$$…$$ on its own line"), "{editor}");
     assert!(
         editor.contains(r"$$\frac{a}{b}$$"),
         "the example to replace"
@@ -306,13 +316,17 @@ fn the_studio_markup_is_handed_to_the_layout_check() {
 }
 
 #[test]
-fn the_preview_offers_the_light_theme_first() {
+fn the_preview_follows_the_studio_theme_and_says_which_it_shows() {
     let html = render(|s| s.select("code-sum-of-squares"));
     let preview = &html[html.find("class=\"preview\"").expect("preview")..];
+    assert!(preview.contains("data-theme=\"dark\""), "{preview}");
+    assert!(preview.contains(EN.preview_dark), "{preview}");
     assert!(
-        preview.contains("aria-label=\"Preview in the light theme\""),
+        preview.contains(&format!("aria-label=\"{}\"", EN.tip_preview_light)),
         "{preview}"
     );
+    // Two tabs: the question as asked, and its correction.
+    assert!(preview.contains(EN.preview_correction), "{preview}");
 }
 
 #[test]

@@ -40,6 +40,113 @@ const VAGUE_ENDINGS: [&str; 6] = [
     "whatistheresult?",
 ];
 
+/// Verbs that open an instruction, in the infinitive and the imperative forms a teacher writes
+/// ("Résoudre", "Calculez", "Solve"), compared in lower case without accents.
+const INSTRUCTION_VERBS: [&str; 74] = [
+    "resoudre",
+    "resous",
+    "resolvez",
+    "calculer",
+    "calcule",
+    "calculez",
+    "indiquer",
+    "indique",
+    "indiquez",
+    "choisir",
+    "choisis",
+    "choisissez",
+    "completer",
+    "complete",
+    "completez",
+    "cocher",
+    "coche",
+    "cochez",
+    "trouver",
+    "trouve",
+    "trouvez",
+    "donner",
+    "donne",
+    "donnez",
+    "determiner",
+    "determine",
+    "determinez",
+    "selectionner",
+    "selectionne",
+    "selectionnez",
+    "identifier",
+    "identifie",
+    "identifiez",
+    "simplifier",
+    "simplifie",
+    "simplifiez",
+    "developper",
+    "developpe",
+    "developpez",
+    "factoriser",
+    "factorise",
+    "factorisez",
+    "citer",
+    "cite",
+    "citez",
+    "nommer",
+    "nomme",
+    "nommez",
+    "preciser",
+    "precise",
+    "precisez",
+    "associer",
+    "associe",
+    "associez",
+    "convertir",
+    "convertis",
+    "convertissez",
+    "estimer",
+    "estime",
+    "estimez",
+    "solve",
+    "calculate",
+    "compute",
+    "indicate",
+    "choose",
+    "pick",
+    "select",
+    "find",
+    "give",
+    "determine",
+    "identify",
+    "simplify",
+    "name",
+    "tick",
+];
+
+/// True when a sentence of the text opens with an instruction verb: "Résoudre l'équation :",
+/// "Calculez 3 × 4.", "Choose the right value."
+pub fn gives_instruction(text: &str) -> bool {
+    text.split(['.', '!', '?', '\n', ':', ';'])
+        .filter_map(|sentence| sentence.split_whitespace().next())
+        .map(|word| {
+            word.chars()
+                .filter(|c| c.is_alphabetic())
+                .flat_map(char::to_lowercase)
+                .map(plain_letter)
+                .collect::<String>()
+        })
+        .any(|word| INSTRUCTION_VERBS.contains(&word.as_str()))
+}
+
+/// The letter without its accent, for the accented letters of French verbs.
+fn plain_letter(c: char) -> char {
+    match c {
+        'à' | 'â' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'î' | 'ï' => 'i',
+        'ô' => 'o',
+        'ù' | 'û' => 'u',
+        'ç' => 'c',
+        c => c,
+    }
+}
+
 /// The sentences that end with `?`, each followed by a space. Empty when nothing is asked.
 pub fn interrogative_part(text: &str) -> String {
     let mut out = String::new();
@@ -103,6 +210,16 @@ mod tests {
             "What does it print? "
         );
         assert_eq!(interrogative_part("Pick one:"), "");
+    }
+
+    #[test]
+    fn an_instruction_asks_as_a_question_does() {
+        assert!(gives_instruction("Résoudre l'équation suivante"));
+        assert!(gives_instruction("Voici un triangle. Calculez son aire."));
+        assert!(gives_instruction("Solve for x"));
+        assert!(gives_instruction("COMPLÉTEZ la phrase"));
+        assert!(!gives_instruction("Une équation du premier degré."));
+        assert!(!gives_instruction("Bananas are yellow"));
     }
 
     #[test]

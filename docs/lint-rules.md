@@ -1,7 +1,7 @@
 # Checks and writing advice
 
 `mcq check` reads a paper and reports problems by stable code. **Errors** block publishing;
-**warnings** are writing advice and never block; **infos** are neutral facts. Word lists cover
+**warnings** are writing risks and never block; **infos** are neutral facts and teaching advice (what would make the correction more useful), never blocking either. Word lists cover
 French and English.
 
 Most rules come from published item-writing guidelines (Haladyna, Downing and Rodriguez, 2002)
@@ -55,15 +55,15 @@ and from classroom use of the earlier tool.
 | `TOO_MANY_OPTIONS` | warning | More than 4 options: reading costs more than choosing. |
 | `META_OPTION` | warning | "All/none of the above" can be guessed by elimination and hides which distractor misled. |
 | `NEGATIVE_STEM` | warning | The question asks for an exception ("not", "except") without capitals or bold. |
-| `MISSING_QUESTION` | warning | The statement never asks anything (no `?`, no final `:`). |
+| `MISSING_QUESTION` | warning | The statement never asks anything: no `?`, no final `:`, and no sentence opening with an instruction verb ("Solve", "Calculez", "Choisir"...). |
 | `VAGUE_STEM` | warning | "What happens?" with options mixing compiling and running. |
 | `MEDIA_WITHOUT_ALT` | warning | Media without a text alternative. |
 | `STRAY_DOLLAR` | warning | A `$` opens no formula and shows as is: write `\$` for a dollar sign. |
-| `NO_EXPLANATION` | warning | No option is explained. |
-| `PARTIAL_EXPLANATION` | warning | Some options are not explained. |
-| `NO_RULE` | warning | No `RULE:` to remember. |
-| `NO_COURSE_REF` | warning | Nowhere to revise: no `COURSE:` on the theme, no `REVIEW:` on the question. |
-| `LENGTH_BIAS` | warning | Single-answer questions only: the correct answer is at least 1.6 times longer than the longest distractor, and at least 8 visible characters longer (so "12 mol" against "1 mol" stays silent). |
+| `NO_EXPLANATION` | info | Advice: no option is explained. |
+| `PARTIAL_EXPLANATION` | info | Advice: some options are not explained. |
+| `NO_RULE` | info | Advice: no `RULE:` to remember. |
+| `NO_COURSE_REF` | info | Advice: nowhere to revise, no `COURSE:` on the theme, no `REVIEW:` on the question. |
+| `LENGTH_BIAS` | warning | Single-answer questions only: the correct answer is at least 1.6 times longer than the longest distractor, and at least 8 visible characters longer (so "12 mol" against "1 mol" stays silent). Lengths are those a student reads: a formula counts as its plain reading (`$\sqrt{49}$` as `√49`), not as its source. |
 | `DUPLICATE_QUESTION` | warning | Statement and code share at least 72 % of their words with another question, in this paper or a paper of the same folder. |
 
 ## The paper as a whole

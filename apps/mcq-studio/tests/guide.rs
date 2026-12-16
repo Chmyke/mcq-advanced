@@ -7,7 +7,7 @@ use mcq_studio::texts::{EN, FR, Lang};
 
 const RULES: &str = include_str!("../../../docs/lint-rules.md");
 
-/// The warning codes of docs/lint-rules.md, except those about reading the file.
+/// The warning and advice codes of docs/lint-rules.md, except those about reading the file.
 fn writing_warnings() -> Vec<&'static str> {
     let mut section = "";
     let mut codes = Vec::new();
@@ -17,7 +17,8 @@ fn writing_warnings() -> Vec<&'static str> {
             continue;
         }
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        if section != "Reading the file" && cells.len() > 3 && cells[2] == "warning" {
+        let advice = cells.len() > 3 && cells[2] == "info" && cells[3].starts_with("Advice:");
+        if section != "Reading the file" && cells.len() > 3 && (cells[2] == "warning" || advice) {
             codes.push(cells[1].trim_matches('`'));
         }
     }
