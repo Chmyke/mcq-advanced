@@ -87,7 +87,10 @@ async function tutorial(base, lang) {
     await page.shoot(join(folder, '01-open.webp'));
 
     // 2. The statement, the answers, the correct one ticked, every option explained.
-    await page.click(`${statement}.querySelector('.toolbar button')`, 'the add-text button');
+    // A new question already holds an empty text block; the Text button only when it does not.
+    if (!(await page.run(`!!${statement}.querySelector('textarea')`))) {
+      await page.click(`${statement}.querySelector('.toolbar button')`, 'the add-text button');
+    }
     await page.type(`${statement}.querySelector('textarea')`, lesson.statement, 'the statement field');
     for (const [i, [answer, why]] of lesson.answers.entries()) {
       await page.type(`document.querySelectorAll('.answer-text')[${i}]`, answer, `answer ${i + 1}`);
@@ -97,8 +100,8 @@ async function tutorial(base, lang) {
     await page.waitFor("!document.querySelector('li.issue.error')", 'a question without errors');
     await page.shoot(join(folder, '02-write.webp'), `[${statement}, document.querySelector('section.answers')]`);
 
-    // 3. The validator's advice: no rule to remember, nowhere to revise.
-    await page.waitFor("document.querySelectorAll('li.issue.warning').length >= 2", 'the validator advice');
+    // 3. The validator's advice (level "advice", not a warning): no rule to remember, nowhere to revise.
+    await page.waitFor("document.querySelectorAll('li.issue.advice').length >= 2", 'the validator advice');
     await page.shoot(join(folder, '03-advice.webp'), "document.querySelector('section.advice')");
 
     // 4. What the student will see, live.

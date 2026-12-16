@@ -4,6 +4,8 @@
 # tutorial's screenshots, taken from this very Studio by tools/tutorial-shots.mjs; needs Node
 # and Microsoft Edge) and ai-prompt/ (the AI prompt in each language, which the website's
 # prompt pages show word for word).
+# The website's demo GIFs and stills are recorded apart, from this same folder, by
+# tools/site-media.mjs (a few minutes): run it when the interface they show has changed.
 # The online version is always a released one, the same as the downloads: the build refuses a
 # checkout that is not exactly the commit that set its version, and writes that version into
 # player/version.txt and studio/version.txt, which the website's check compares with its
