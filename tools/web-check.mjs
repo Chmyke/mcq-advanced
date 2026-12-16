@@ -215,6 +215,32 @@ async function player(page, base, send, dialogs) {
   await page.waitFor("document.querySelector('.intro')", 'the intro screen');
   expect(await page.run("document.querySelector('.intro').textContent.includes('restaurées')"),
     'player: the copy chosen from the close name question did not resume');
+
+  // Handed in, then the page reloaded: the copy can still be saved again and erased from this
+  // device, after a confirmation, so a lost file is not a lost copy and a shared computer keeps
+  // nothing.
+  await page.click("document.querySelector('main button.primary')", 'start');
+  await page.waitFor("document.getElementById('finish')", 'the finish button');
+  await page.click("document.getElementById('finish')", 'finish');
+  await page.click("document.querySelector('.confirm .nav button.primary')", 'hand in');
+  await page.waitFor("!document.querySelector('.confirm')", 'the copy handed in');
+  await send('Page.navigate', { url: `${base}/player/?lang=en&paper=check.mcqpack` });
+  await page.waitFor("document.getElementById('name')", 'the name field after the reload');
+  // The opening screen names the paper and its mode before anything is typed.
+  expect(await page.run("!!document.querySelector('.cover h1') && !!document.querySelector('.cover .mode-badge.practice')"),
+    'player: the opening screen shows no title or no PRACTICE pill');
+  await page.run("document.getElementById('name').select()");
+  await page.type("document.getElementById('name')", 'Web Check', 'the name field');
+  await page.click("document.querySelector('form.identify button[type=submit]')", 'reopen the handed-in copy');
+  await page.waitFor("document.querySelector('.submitted .save-copy')", 'the save button of the handed-in copy');
+  // The file is not written anywhere: only the button's effect on the screen is checked.
+  await send('Page.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+  await page.click("document.querySelector('.submitted .save-copy')", 'save the copy again');
+  await page.waitFor("document.querySelector('.submitted .erase button.danger')", 'the erase button');
+  await page.click("document.querySelector('.submitted .erase button.danger')", 'erase my answers');
+  await page.waitFor("document.querySelector('.erase-confirm')", 'the erase confirmation');
+  await page.click("document.querySelector('.erase-confirm button.danger')", 'confirm the erasing');
+  await page.waitFor("!document.querySelector('.erase-confirm') && !document.querySelector('.submitted .erase')", 'the answers erased');
 }
 
 const server = await serve(site);
