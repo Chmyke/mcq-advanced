@@ -200,11 +200,13 @@ pub fn App() -> Element {
         can_share.set(platform::can_share_files().await);
         unfinished.set(unfinished_copies().await);
         let options = platform::link_options().await;
-        let tag = if options.lang.is_empty() {
+        let picked = platform::remembered_lang().await;
+        let browser = if options.lang.is_empty() && picked.is_none() {
             platform::browser_language().await
         } else {
-            options.lang
+            String::new()
         };
+        let tag = platform::preferred_lang(&options.lang, picked.as_deref(), &browser);
         asked.set(Lang::from_tag(&tag));
         lang.set(Lang::from_tag(&tag));
         if name.peek().is_empty() {
@@ -264,6 +266,9 @@ pub fn App() -> Element {
                 let status = s.time_status(&paper.paper);
                 if status.show_pace_alert {
                     notice.set(Some(lang().texts().pace_alert));
+                } else if status.on_pace && *notice.peek() == Some(lang().texts().pace_alert) {
+                    // Caught up: "behind" never stays beside "ahead of pace".
+                    notice.set(None);
                 }
                 if before / 5 != s.elapsed_seconds / 5 {
                     save(s);
@@ -974,6 +979,7 @@ pub fn App() -> Element {
                             onclick: move |_| {
                                 lang.set(next);
                                 asked.set(next);
+                                platform::remember_lang(next.tag());
                             },
                             {next.tag().to_ascii_uppercase()}
                         }

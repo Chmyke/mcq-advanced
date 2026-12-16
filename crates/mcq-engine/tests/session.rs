@@ -201,6 +201,7 @@ fn pace_alert_fires_once_and_rearms() {
     s.tick(1);
     let t = s.time_status(&p);
     assert!(t.show_pace_alert);
+    assert!(!t.on_pace);
     assert_eq!(t.lead_seconds, -180);
     s.tick(1);
     assert!(!s.time_status(&p).show_pace_alert, "once per lag");
@@ -208,8 +209,9 @@ fn pace_alert_fires_once_and_rearms() {
         s.go_to(i);
         s.toggle(&p, &format!("{q}-o2"));
     }
-    s.time_status(&p);
+    let t = s.time_status(&p);
     assert!(!s.pace_alerted, "re-armed within one budget");
+    assert!(t.on_pace, "caught up: the alert comes down (V2-17)");
 }
 
 #[test]

@@ -119,6 +119,14 @@ const INSTRUCTION_VERBS: [&str; 74] = [
     "tick",
 ];
 
+/// True for a sentence to complete: it ends on an ellipsis ("...is called…", "est appelé...")
+/// or holds a gap to fill ("The ___ of a cell"). The options complete it: it asks as plainly as
+/// a question mark.
+pub fn is_sentence_to_complete(text: &str) -> bool {
+    let end = text.trim_end().trim_end_matches(['*', '_', ' ', '\u{a0}']);
+    end.ends_with('…') || end.ends_with("...") || text.contains("___")
+}
+
 /// True when a sentence of the text opens with an instruction verb: "Résoudre l'équation :",
 /// "Calculez 3 × 4.", "Choose the right value."
 pub fn gives_instruction(text: &str) -> bool {

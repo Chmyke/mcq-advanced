@@ -303,6 +303,22 @@ fn an_instruction_is_a_question() {
     }
 }
 
+/// V2-03: a sentence to complete is a classic stem, not a statement that asks nothing.
+#[test]
+fn a_sentence_to_complete_is_a_question() {
+    for stem in [
+        "An allele that is expressed only without a dominant allele is called…",
+        "Un allèle qui ne s'exprime qu'en l'absence d'allèle dominant est appelé...",
+        "The ___ is the site of aerobic respiration.",
+    ] {
+        assert!(
+            !codes(&with_stem(stem)).contains(&"MISSING_QUESTION"),
+            "{stem}"
+        );
+    }
+    assert!(codes(&with_stem("The mitochondrion is an organelle.")).contains(&"MISSING_QUESTION"));
+}
+
 #[test]
 fn a_formula_counts_as_what_the_student_reads() {
     // `$\sqrt{49} = 7$ cm` reads "√49 = 7 cm": no longer than "24,5 cm" by much.

@@ -87,7 +87,7 @@ pub fn read_paper(
     let read = if bytes.starts_with(b"PK") {
         qcmz::import(&bytes).map_err(|e| e.to_string())?
     } else {
-        read_text(name, bytes, lang)?
+        read_text(name, bytes, lang, french)?
     };
     refuse_errors(read, french)
 }
@@ -114,12 +114,14 @@ fn read_text(
     name: &str,
     bytes: Vec<u8>,
     lang: &str,
+    french: bool,
 ) -> Result<(Project, Vec<mcq_model::Issue>), String> {
-    let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
+    let words = if french { &crate::texts::FR } else { &crate::texts::EN };
+    let text = String::from_utf8(bytes).map_err(|_| words.not_text.to_string())?;
     if name.to_ascii_lowercase().ends_with(".md") {
         return Ok(read_source(&text));
     }
-    let source = Source::detect(name, &text).ok_or_else(|| "unknown format".to_string())?;
+    let source = Source::detect(name, &text).ok_or_else(|| words.unknown_format.to_string())?;
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     Ok(read_bank(source, &text, &readable_title(stem), lang))
 }
@@ -212,6 +214,11 @@ pub async fn open_paper(
     name: &str,
     bytes: Vec<u8>,
 ) {
+    // The teacher's key is no paper: say where it goes rather than why it cannot be read.
+    if name.to_ascii_lowercase().ends_with(".mcqid") {
+        notice.set(Some(t.file_is_key.to_string()));
+        return;
+    }
     let lang = studio.read().project.paper.lang.clone();
     // A bank names its themes after its categories or the file: worth saying where they went.
     let bank = !bytes.starts_with(b"PK") && !name.to_ascii_lowercase().ends_with(".md");

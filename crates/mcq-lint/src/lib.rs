@@ -333,11 +333,13 @@ fn check_stem(question: &Question, out: &mut Out) {
         );
     }
     // A true or false question judges a statement: it asks nothing by nature. An instruction
-    // ("Solve...", "Calculez...") asks as plainly as a question mark.
+    // ("Solve...", "Calculez...") or a sentence to complete ("...is called…") asks as plainly
+    // as a question mark.
     if !question.is_true_false()
         && !stem.contains('?')
         && !stem.trim_end().ends_with(':')
         && !text::gives_instruction(&stem)
+        && !text::is_sentence_to_complete(&stem)
     {
         out.warn(
             "MISSING_QUESTION",

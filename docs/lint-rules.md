@@ -55,7 +55,7 @@ and from classroom use of the earlier tool.
 | `TOO_MANY_OPTIONS` | warning | More than 4 options: reading costs more than choosing. |
 | `META_OPTION` | warning | "All/none of the above" can be guessed by elimination and hides which distractor misled. |
 | `NEGATIVE_STEM` | warning | The question asks for an exception ("not", "except") without capitals or bold. |
-| `MISSING_QUESTION` | warning | The statement never asks anything: no `?`, no final `:`, and no sentence opening with an instruction verb ("Solve", "Calculez", "Choisir"...). |
+| `MISSING_QUESTION` | warning | The statement never asks anything: no `?`, no final `:`, no sentence opening with an instruction verb ("Solve", "Calculez", "Choisir"...), and not a sentence to complete (ending on `…` or `...`, or holding a `___` gap). |
 | `VAGUE_STEM` | warning | "What happens?" with options mixing compiling and running. |
 | `MEDIA_WITHOUT_ALT` | warning | Media without a text alternative. |
 | `STRAY_DOLLAR` | warning | A `$` opens no formula and shows as is: write `\$` for a dollar sign. |

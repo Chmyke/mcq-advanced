@@ -29,6 +29,9 @@ pub struct TimeStatus {
     pub lead_seconds: i64,
     /// True the moment the pace alert should be shown (once per lag).
     pub show_pace_alert: bool,
+    /// Within half a question's share of the even pace, or ahead: the gauge no longer says
+    /// "behind", so a pace alert still on screen is to take down.
+    pub on_pace: bool,
     pub(crate) pace_alerted: bool,
 }
 
@@ -61,6 +64,7 @@ impl TimeStatus {
         let answered = session.answered_count() as f64;
         let lead = budget * answered - f64::from(elapsed);
         status.lead_seconds = lead.round() as i64;
+        status.on_pace = lead > -(budget / 2.0);
         let behind = -lead;
         if !alerted && behind >= budget * f64::from(PACE_ALERT_BUDGETS) {
             status.show_pace_alert = true;

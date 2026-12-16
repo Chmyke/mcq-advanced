@@ -212,7 +212,11 @@ pub fn App() -> Element {
     let t = texts(lang());
     let theme = if dark() { "dark" } else { "light" };
     let space = studio.read().space;
-    let title = studio.read().project.paper.title.clone();
+    // In Correct the bar names the paper being corrected, not the draft in the editor.
+    let title = match (space, correction.read().package.as_ref()) {
+        (Space::Correct, Some(package)) => package.key.title.clone(),
+        _ => studio.read().project.paper.title.clone(),
+    };
     // What takes something away is announced with its way back, and stays told through later
     // steps; Ctrl+Z undoes the rest, and the banner names what it undid.
     let announced = studio
@@ -281,7 +285,17 @@ pub fn App() -> Element {
                                 if let Some(file) = e.files().into_iter().next()
                                     && let Ok(bytes) = file.read_bytes().await
                                 {
-                                    actions::open_paper(studio, notice, t, &file.name(), bytes.to_vec()).await;
+                                    let name = file.name();
+                                    // A package or a copy picked here belongs to Correct: it goes
+                                    // there, as when dropped, and the notice says so.
+                                    if is_correction_file(&name) {
+                                        let id = identity.read().clone();
+                                        correction.write().add_file(&name, bytes.to_vec(), id.as_deref());
+                                        studio.write().space = Space::Correct;
+                                        notice.set(Some(t.opened_in_correct.to_string()));
+                                    } else {
+                                        actions::open_paper(studio, notice, t, &name, bytes.to_vec()).await;
+                                    }
                                 }
                             },
                         }

@@ -1216,12 +1216,15 @@ pub fn report_view(
 
 /// One question's page: its statement, how the class answered (every share out of all the
 /// copies, the blanks on a line of their own), D in words, the candidates who reported it, and
-/// the teacher's decision on its key, whatever the figures say.
+/// the teacher's decision on its key, whatever the figures say. `in_editor`: the editor of this
+/// browser holds the question, so the page can open it there.
+#[allow(clippy::too_many_arguments)]
 pub fn question_view(
     report: &Report,
     paper: &Paper,
     id: &str,
     before: &[Effect],
+    in_editor: bool,
     t: &'static Texts,
     lang: Lang,
     on_action: EventHandler<ReportAction>,
@@ -1392,8 +1395,14 @@ pub fn question_view(
                     }
                 }
             }
-            div { class: "actions",
-                IconButton { icon: Icon::Pen, label: c.open_in_editor, shown: true, onclick: move |_| on_action.call(ReportAction::Edit(edit_id.clone())) }
+            // Corrected on another device, the paper is not in this editor: opening it would
+            // show another paper, or a blank one.
+            if in_editor {
+                div { class: "actions",
+                    IconButton { icon: Icon::Pen, label: c.open_in_editor, shown: true, onclick: move |_| on_action.call(ReportAction::Edit(edit_id.clone())) }
+                }
+            } else {
+                p { class: "muted", "{c.not_in_editor}" }
             }
         }
     }
@@ -2022,7 +2031,7 @@ pub fn CorrectSpace(
                 {timeline_view(&name, &timeline, paper, t, lang)}
             } else if let (Some(report), Some(paper), Page::Question(id)) = (report.as_ref(), paper.as_ref(), &current) {
                 {back}
-                {question_view(report, paper, id, &before, t, lang, on_action)}
+                {question_view(report, paper, id, &before, studio.read().project.paper.question(id).is_some(), t, lang, on_action)}
             } else if let (Some(report), Some(paper)) = (report, paper) {
                 if !report.students.is_empty() {
                     div { class: "actions export-bar",

@@ -108,6 +108,27 @@ pub fn remember_dark(dark: bool) {
     storage_set(THEME_KEY, if dark { "dark" } else { "light" });
 }
 
+/// The interface language the student picked on this device.
+const LANG_KEY: &str = "mcq-player-lang";
+
+/// The language picked on this device, if any: a reload keeps the student's pick.
+pub async fn remembered_lang() -> Option<String> {
+    storage_get(LANG_KEY).await.filter(|tag| !tag.is_empty())
+}
+
+pub fn remember_lang(tag: &str) {
+    storage_set(LANG_KEY, tag);
+}
+
+/// The language to ask for: the link's, else the one picked on this device, else the
+/// browser's.
+pub fn preferred_lang(link: &str, picked: Option<&str>, browser: &str) -> String {
+    if !link.is_empty() {
+        return link.to_string();
+    }
+    picked.unwrap_or(browser).to_string()
+}
+
 /// Anything but a stored "light", nothing stored included, means dark.
 fn stored_dark(value: Option<&str>) -> bool {
     value != Some("light")
@@ -458,6 +479,14 @@ await new Promise(() => {});
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// V2-07: a student who switched to French finds French again after a reload.
+    #[test]
+    fn the_language_picked_outlives_a_reload_unless_the_link_names_one() {
+        assert_eq!(preferred_lang("", Some("fr"), "en-GB"), "fr");
+        assert_eq!(preferred_lang("", None, "en-GB"), "en-GB");
+        assert_eq!(preferred_lang("en", Some("fr"), "fr-FR"), "en");
+    }
 
     #[test]
     fn keys_hold_hex_only() {

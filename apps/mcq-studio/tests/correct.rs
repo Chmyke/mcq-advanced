@@ -204,13 +204,24 @@ fn report_html(report: &Report, paper: &Paper, before: &[Effect], lang: Lang) ->
 
 /// The page of one question, in French.
 fn question_html(report: &Report, paper: &Paper, id: &str, before: &[Effect]) -> String {
+    question_html_in(report, paper, id, before, true)
+}
+
+fn question_html_in(
+    report: &Report,
+    paper: &Paper,
+    id: &str,
+    before: &[Effect],
+    in_editor: bool,
+) -> String {
     let mut dom = VirtualDom::new_with_props(
-        |(report, paper, id, before): (Report, Paper, String, Vec<Effect>)| {
+        |(report, paper, id, before, in_editor): (Report, Paper, String, Vec<Effect>, bool)| {
             question_view(
                 &report,
                 &paper,
                 &id,
                 &before,
+                in_editor,
                 &FR,
                 Lang::Fr,
                 EventHandler::new(|_: ReportAction| {}),
@@ -221,6 +232,7 @@ fn question_html(report: &Report, paper: &Paper, id: &str, before: &[Effect]) ->
             paper.clone(),
             id.to_string(),
             before.to_vec(),
+            in_editor,
         ),
     );
     dom.rebuild_in_place();
@@ -800,4 +812,19 @@ fn the_last_published_paper_comes_back_without_asking_for_the_file() {
         c.refused,
         vec![("exam.mcqpack".to_string(), Refusal::NotYours)]
     );
+}
+
+/// V2-05: corrected on a browser whose editor holds another paper, the question's page does not
+/// offer to open it there, and says what to do.
+#[test]
+fn a_question_not_in_this_editor_is_not_offered_to_edit() {
+    let (paper, copies) = synthetic();
+    let report = analyse(&paper, synth::PAPER_ID, &copies);
+    let id = paper.questions[0].id.clone();
+    let here = question_html_in(&report, &paper, &id, &[], true);
+    let label = FR.correction.open_in_editor.replace('\'', "&#39;");
+    assert!(here.contains(&label), "{here}");
+    let elsewhere = question_html_in(&report, &paper, &id, &[], false);
+    assert!(!elsewhere.contains(&label), "{elsewhere}");
+    assert!(elsewhere.contains("importez d"), "{elsewhere}");
 }

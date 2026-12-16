@@ -124,7 +124,7 @@ fn banks_open_like_papers() {
 #[test]
 fn unreadable_banks_say_why() {
     let err = read_paper("notes.txt", b"just words".to_vec(), "en", false).expect_err("no format");
-    assert_eq!(err, "unknown format");
+    assert_eq!(err, EN.unknown_format);
     let err = read_paper("bank.xml", b"<quiz>".to_vec(), "en", false).expect_err("broken");
     assert!(err.contains("XML"), "{err}");
     let err = read_paper("bank.xml", b"<quiz>".to_vec(), "en", true).expect_err("broken");
@@ -169,4 +169,17 @@ fn a_file_name_reads_as_a_title() {
     assert_eq!(readable_title("solutions"), "Solutions");
     assert_eq!(readable_title("élèves 2nde"), "Élèves 2nde");
     assert_eq!(readable_title("__"), "");
+}
+
+/// V1 R3: a file that is no paper says why in the interface's language, never in English
+/// technical words.
+#[test]
+fn a_file_that_is_no_paper_says_why_in_the_teachers_language() {
+    let binary = vec![0xff, 0xfe, 0x00, 0x81];
+    let french = read_paper("copie.bin", binary.clone(), "fr", true).err();
+    assert_eq!(french.as_deref(), Some(FR.not_text));
+    let english = read_paper("copy.bin", binary, "en", false).err();
+    assert_eq!(english.as_deref(), Some(EN.not_text));
+    let unknown = read_paper("notes.txt", b"just words".to_vec(), "fr", true).err();
+    assert_eq!(unknown.as_deref(), Some(FR.unknown_format));
 }
