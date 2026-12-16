@@ -70,6 +70,7 @@ fn package(practice: bool) -> Vec<u8> {
         },
         end_code: None,
         kdf: KdfParams::TESTING,
+        paper_id: None,
     };
     mcq_crypto::publish(&teacher, &paper, &files, &options, &mut rng).expect("publish")
 }

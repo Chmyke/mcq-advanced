@@ -79,7 +79,7 @@ and from classroom use of the earlier tool.
 | `EMPTY_THEME` | warning | A theme without questions. |
 | `THIN_THEME` | warning | A theme with 1 or 2 questions: its success rate means little. |
 | `LENGTH_RANK_BIAS` | warning | From 10 single-answer questions: the correct answer is strictly longer than every other option in more than 35 % of them. Ties do not count, multiple-answer questions are left out, and the chance figure shown is computed from the questions that have one longest option. |
-| `ANSWER_POSITION_BIAS` | warning | From 10 questions: more than 60 % of the correct answers sit at the same position as written. Shuffled options hide it from students, but not on a printed or unshuffled paper; the message says which case applies. |
+| `ANSWER_POSITION_BIAS` | warning | From 10 questions (5 when options are not shuffled): more than 60 % of the correct answers sit at the same position as written. Shuffled options hide it from students, on screen and on the printed paper of the Studio, but not on an unshuffled paper or another tool's print; the message says which case applies. |
 
 ## In the Studio
 

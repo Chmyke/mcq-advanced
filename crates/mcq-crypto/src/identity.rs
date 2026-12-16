@@ -13,11 +13,13 @@ use hpke::{Deserializable, Kem as _, Serializable};
 use mcq_format::binary::{ByteReader, ByteWriter};
 use zeroize::Zeroizing;
 
-use crate::codes::{encode, group};
+use crate::codes::{code_from, encode, group};
 use crate::primitives::{self, KdfParams, SALT_LEN};
 use crate::{Error, checked_passphrase};
 
 const MAGIC: &[u8; 4] = b"MCQI";
+/// Domain separation of the codes derived for a package.
+const CODE_LABEL: &[u8] = b"mcq-advanced/package-code/v1";
 const VERSION: u8 = 1;
 
 pub(crate) type Kem = X25519HkdfSha256;
@@ -49,6 +51,24 @@ impl PublicIdentity {
 
     pub(crate) fn seal_key(&self) -> Result<SealPublic, Error> {
         SealPublic::from_bytes(&self.seal).map_err(|_| Error::Malformed("seal public key"))
+    }
+}
+
+/// Which code of a package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeRole {
+    /// Given when the exam starts: opens the paper.
+    Opening,
+    /// Revealed once every copy is in: opens the correction.
+    End,
+}
+
+impl CodeRole {
+    fn label(self) -> u8 {
+        match self {
+            CodeRole::Opening => 1,
+            CodeRole::End => 2,
+        }
     }
 }
 
@@ -96,6 +116,19 @@ impl Identity {
 
     pub fn public(&self) -> PublicIdentity {
         self.public
+    }
+
+    /// The code this teacher gives a package for `role`: HMAC-SHA256 of the paper id under the
+    /// secret signing seed, cut to 60 bits as `generate_code` gives them. Without the identity it
+    /// is as unpredictable as a random code; with it, the teacher finds the codes of any package
+    /// again from the package alone (see `recover_code`).
+    pub fn package_code(&self, paper_id: &[u8; 16], role: CodeRole) -> String {
+        let seed = Zeroizing::new(self.signing.to_bytes());
+        let mac = Zeroizing::new(primitives::hmac_sha256(
+            seed.as_ref(),
+            &[CODE_LABEL, &[role.label()], paper_id],
+        ));
+        code_from(mac.as_ref())
     }
 
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {

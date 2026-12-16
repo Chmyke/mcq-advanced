@@ -3,9 +3,9 @@
 use std::convert::Infallible;
 
 use mcq_crypto::rand_core::{TryCryptoRng, TryRng};
-use mcq_crypto::{Identity, KdfParams, KeyUnlock, OpeningKind};
+use mcq_crypto::{CodeRole, Identity, KdfParams, KeyUnlock, OpeningKind, Recovered};
 use mcq_format::binary::CODE_TOKENS_FILE;
-use mcq_publish::{Mode, PublishError, RoomSheet, publish};
+use mcq_publish::{Mode, PublishError, RoomSheet, TeacherSheet, package_file_name, publish};
 
 const SAMPLE: &str = include_str!("../../mcq-format/tests/fixtures/sample.qcm.md");
 
@@ -261,5 +261,53 @@ fn the_error_count_reads_in_the_singular_only_for_one() {
     assert_eq!(
         message(2),
         "the paper has 2 errors: fix them before publishing"
+    );
+}
+
+#[test]
+fn the_codes_are_found_again_from_the_package_and_the_identity() {
+    let mut rng = CountingRng(9);
+    let teacher = Identity::generate(&mut rng);
+    let (paper, _) = mcq_format::read(SAMPLE);
+    let published = publish(
+        &teacher,
+        &paper,
+        media,
+        Mode::Exam {
+            opening_code: true,
+            end_code: true,
+        },
+        KdfParams::TESTING,
+        &mut rng,
+    )
+    .expect("publish");
+    for (role, code) in [
+        (CodeRole::Opening, &published.opening_code),
+        (CodeRole::End, &published.end_code),
+    ] {
+        let code = code.clone().expect("code");
+        assert_eq!(
+            mcq_crypto::recover_code(&published.package, &teacher, role),
+            Ok(Recovered::Code(code))
+        );
+    }
+    let sheet = TeacherSheet::new(&paper, &published, "x-exam.mcqpack");
+    assert_eq!(sheet.end_code, published.end_code);
+}
+
+#[test]
+fn exam_and_practice_packages_never_share_a_name() {
+    let words = ["examen", "entrainement"];
+    assert_eq!(
+        package_file_name("algebre", false, words),
+        "algebre-examen.mcqpack"
+    );
+    assert_eq!(
+        package_file_name("algebre", true, words),
+        "algebre-entrainement.mcqpack"
+    );
+    assert_eq!(
+        package_file_name("algebra", true, ["exam", "practice"]),
+        "algebra-practice.mcqpack"
     );
 }

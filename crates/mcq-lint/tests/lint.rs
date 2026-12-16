@@ -432,9 +432,19 @@ fn paper_wide_length_and_position_patterns() {
         position.fr
     );
 
+    // Unshuffled, the column shows from 5 questions: an imported bank of a few questions too.
     paper.questions.truncate(9);
     let found = codes(&paper);
+    assert!(!found.contains(&"LENGTH_RANK_BIAS"), "{found:?}");
+    assert!(found.contains(&"ANSWER_POSITION_BIAS"), "{found:?}");
+    paper.shuffle_options = true;
+    let found = codes(&paper);
     assert!(!found.contains(&"LENGTH_RANK_BIAS") && !found.contains(&"ANSWER_POSITION_BIAS"));
+    paper.shuffle_options = false;
+    paper.questions.truncate(5);
+    assert!(codes(&paper).contains(&"ANSWER_POSITION_BIAS"));
+    paper.questions.truncate(4);
+    assert!(!codes(&paper).contains(&"ANSWER_POSITION_BIAS"));
 }
 
 #[test]

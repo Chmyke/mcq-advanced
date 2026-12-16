@@ -27,7 +27,7 @@ use mcq_format::binary::{ByteReader, ByteWriter, Entry, decode_archive, encode_a
 use mcq_model::Paper;
 use zeroize::Zeroizing;
 
-use crate::identity::{Identity, Kem, PublicIdentity};
+use crate::identity::{CodeRole, Identity, Kem, PublicIdentity};
 use crate::primitives::{self, KEY_LEN, KdfParams, SALT_LEN, aad};
 use crate::{Error, checked_passphrase, normalize_code};
 
@@ -75,6 +75,26 @@ pub struct PublishOptions {
     /// correction. Not allowed on practice packages, whose answers are already readable.
     pub end_code: Option<String>,
     pub kdf: KdfParams,
+    /// The package's id, drawn with `new_paper_id` when its codes are derived from it
+    /// (`Identity::package_code`); `None` draws one here.
+    pub paper_id: Option<[u8; 16]>,
+}
+
+/// A fresh paper id, for codes derived before the package is built.
+pub fn new_paper_id(rng: &mut impl CryptoRng) -> [u8; 16] {
+    primitives::random(rng)
+}
+
+/// A code of a package, as its teacher finds it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recovered {
+    /// The package was published with this code.
+    Code(String),
+    /// The package has no such code.
+    Absent,
+    /// The package has one, but not derived from the identity (a random code of an earlier
+    /// version, or one chosen by hand): only the teacher's note of it remains.
+    Unknown,
 }
 
 /// What anyone can read from a package once its signature is checked.
@@ -161,7 +181,10 @@ pub fn publish_with_key_files(
         };
     let public = identity.public();
 
-    let paper_id: [u8; 16] = primitives::random(rng);
+    let paper_id: [u8; 16] = match options.paper_id {
+        Some(id) => id,
+        None => primitives::random(rng),
+    };
     let content_salt: [u8; SALT_LEN] = primitives::random(rng);
     let end_salt: [u8; SALT_LEN] = primitives::random(rng);
     let mut w = ByteWriter::new();
@@ -365,6 +388,34 @@ pub fn open_answer_key_files(
         .ok_or(Error::Malformed("no paper in the answer key"))?;
     let paper = read_paper(&files.remove(at).data)?;
     Ok((paper, files))
+}
+
+/// The opening or end code of a package published by `identity`, found again from the package
+/// alone: the derived code is checked against the package by opening what it locks.
+pub fn recover_code(
+    package: &[u8],
+    identity: &Identity,
+    role: CodeRole,
+) -> Result<Recovered, Error> {
+    let parsed = Parsed::read(package)?;
+    let header = &parsed.header;
+    if identity.public() != header.teacher {
+        return Err(Error::WrongSecret);
+    }
+    let code = identity.package_code(&header.paper_id, role);
+    let normal = normalize_code(&code).ok_or(Error::BadCode)?;
+    let (salt, wrap, label) = match role {
+        CodeRole::Opening if header.opening == OpeningKind::Code => {
+            (&header.content_salt, parsed.content_wrap, "content key")
+        }
+        CodeRole::End if header.has_end_code => (&header.end_salt, parsed.end_wrap, "end key"),
+        _ => return Ok(Recovered::Absent),
+    };
+    let kek = primitives::derive_key(normal.as_bytes(), salt, header.kdf)?;
+    Ok(match primitives::open(&kek, wrap, &aad(&parsed.hash, label)) {
+        Ok(_) => Recovered::Code(code),
+        Err(_) => Recovered::Unknown,
+    })
 }
 
 fn key_from(bytes: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, Error> {

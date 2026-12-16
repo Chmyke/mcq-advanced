@@ -14,7 +14,12 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 pub fn generate_code(rng: &mut impl CryptoRng) -> String {
     let mut bytes = [0_u8; 8];
     rng.fill_bytes(&mut bytes);
-    group(&encode(&bytes, CODE_SYMBOLS), 4)
+    code_from(&bytes)
+}
+
+/// The code made of the first 60 bits of `bytes` (at least 8 bytes).
+pub(crate) fn code_from(bytes: &[u8]) -> String {
+    group(&encode(bytes, CODE_SYMBOLS), 4)
 }
 
 /// The canonical form of a typed code (12 symbols, no dash), or `None` when it is not one.

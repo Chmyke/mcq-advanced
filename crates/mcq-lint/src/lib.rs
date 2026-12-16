@@ -30,6 +30,9 @@ pub const MIN_QUESTIONS_FOR_PAPER_CHECKS: usize = 10;
 pub const MAX_LONGEST_SHARE: f32 = 0.35;
 /// Share of correct answers at one position, above which proofreading reads a column.
 pub const MAX_SAME_POSITION_SHARE: f32 = 0.6;
+/// With options in written order, students see the column at once: the position check starts
+/// with this many questions instead of `MIN_QUESTIONS_FOR_PAPER_CHECKS`.
+pub const MIN_QUESTIONS_FOR_UNSHUFFLED_POSITION: usize = 5;
 
 /// Lints a paper. Errors block publishing; warnings and infos never do.
 pub fn lint(paper: &Paper) -> Vec<Issue> {
@@ -702,7 +705,12 @@ fn check_length_rank(paper: &Paper, out: &mut Out) {
 }
 
 fn check_answer_position(paper: &Paper, out: &mut Out) {
-    if paper.questions.len() < MIN_QUESTIONS_FOR_PAPER_CHECKS {
+    let minimum = if paper.shuffle_options {
+        MIN_QUESTIONS_FOR_PAPER_CHECKS
+    } else {
+        MIN_QUESTIONS_FOR_UNSHUFFLED_POSITION
+    };
+    if paper.questions.len() < minimum {
         return;
     }
     let mut counts: Vec<usize> = Vec::new();

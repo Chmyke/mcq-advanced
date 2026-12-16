@@ -46,6 +46,13 @@ without raw HTML, links or remote images, so a paper cannot run code in the play
   (read as 0, 1 and 1) do not matter. A teacher can choose a phrase instead (at least 12
   characters), at the cost of a guessable secret if the phrase is weak.
 - **End code**, optional, same form: opens the answer key once the teacher reveals it.
+- **Codes found again.** Since version 0.5 both codes are derived, not drawn: each is
+  HMAC-SHA256, keyed by the identity's secret signing seed, of a label, the code's role and the
+  package's random paper id, cut to the same 60 bits. Without the identity they are as
+  unpredictable as random codes; with it, the Studio finds the codes of a package again from the
+  package alone, on any computer, and checks them by opening what they lock. This gives the
+  teacher nothing new: the identity already opens the answer key. A package published before
+  0.5 has random codes, which only the teacher's note keeps; it still opens as before.
 - **Copy id**, never shown to students: 50 bits of the sealed copy's SHA-256, so the teacher's
   tools notice a copy dropped twice.
 
@@ -59,7 +66,7 @@ All from the RustCrypto and dalek projects, pure Rust, also built for WebAssembl
 | Encryption of the paper, answer key and identity | XChaCha20-Poly1305, random 192-bit nonces | `chacha20poly1305` |
 | Signature of packages | Ed25519, strict verification | `ed25519-dalek` |
 | Sealing for the teacher | HPKE (RFC 9180), base mode, DHKEM X25519 with HKDF-SHA256, ChaCha20-Poly1305 | `hpke` |
-| Hashes | SHA-256 | `sha2` |
+| Hashes, derived codes | SHA-256, HMAC-SHA256 (RFC 2104) | `sha2` |
 
 Secrets in memory are wiped after use (`zeroize`). Every decoder bounds its reads by the data
 present and refuses malformed input without panicking.
@@ -97,5 +104,6 @@ each file and check that it is refused.
 - Print the fingerprint on the room sheet, and ask students to compare it with the one their
   player shows.
 - Give the opening code when the exam starts, not before.
-- Reveal the end code only once every copy has been handed in.
+- Reveal the end code only once every copy has been handed in. Forgot to note it? Load the
+  package in the Studio's Correct space with your identity: it shows the code again.
 - Keep the identity file and its passphrase apart, with a backup of the file.

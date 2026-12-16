@@ -543,3 +543,57 @@ fn handout_hides_every_answer() {
     assert!(text.contains("Une question laissée sans réponse coûte 0,5 point."));
     assert!(text.contains("*Plusieurs réponses possibles (2 à cocher)*"));
 }
+
+/// A bank whose correct answer is always written first, as GIFT banks often are.
+fn first_is_right(count: usize) -> Paper {
+    let mut text = String::from("---\ntitle: Order\nlang: en\n---\n\n# THEME t | Theme\n\n");
+    for n in 1..=count {
+        text.push_str(&format!(
+            "## Q q{n}\n\nQuestion {n}?\n\n- [x] right {n}\n- [ ] wrong a {n}\n- [ ] wrong b {n}\n- [ ] wrong c {n}\n\n"
+        ));
+    }
+    let (paper, issues) = mcq_format::read(&text);
+    assert!(
+        issues.iter().all(|i| i.severity != Severity::Error),
+        "{issues:?}"
+    );
+    paper
+}
+
+#[test]
+fn the_printed_paper_shuffles_options_once_and_its_key_follows() {
+    let paper = first_is_right(12);
+    assert!(paper.shuffle_options);
+    let sheet = handout::sheet(&paper);
+    assert_eq!(sheet, handout::sheet(&paper), "the same order every time");
+    assert_eq!(sheet.len(), 12);
+    let firsts = sheet
+        .iter()
+        .filter(|q| q.correct_letters() == "A")
+        .count();
+    assert!(firsts < 6, "the right answer stays first in {firsts} of 12");
+    for q in &sheet {
+        let at = q.options.iter().position(|o| o.is_correct).expect("right");
+        assert_eq!(
+            q.correct_letters(),
+            char::from(b'A' + at as u8).to_string()
+        );
+        let mut ids: Vec<&str> = q.options.iter().map(|o| o.id.as_str()).collect();
+        ids.sort_unstable();
+        let mut source: Vec<&str> = q.question.options.iter().map(|o| o.id.as_str()).collect();
+        source.sort_unstable();
+        assert_eq!(ids, source, "every option printed once");
+    }
+    assert_eq!(sheet[0].theme_start, Some("Theme"));
+    assert_eq!(sheet[1].theme_start, None);
+}
+
+#[test]
+fn without_shuffling_the_printed_paper_keeps_the_written_order() {
+    let mut paper = first_is_right(3);
+    paper.shuffle_options = false;
+    for q in handout::sheet(&paper) {
+        assert_eq!(q.correct_letters(), "A");
+    }
+    assert!(handout::rules(&paper)[0].starts_with("3 questions"));
+}

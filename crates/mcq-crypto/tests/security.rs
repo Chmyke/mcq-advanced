@@ -5,9 +5,10 @@ use std::convert::Infallible;
 
 use mcq_crypto::rand_core::{TryCryptoRng, TryRng};
 use mcq_crypto::{
-    Error, Identity, KdfParams, KeyUnlock, Opening, OpeningKind, PAPER_FILE, PublishOptions,
-    copy_id, generate_code, inspect, normalize_code, open, open_answer_key, open_answer_key_files,
-    open_result, publish, publish_with_key_files, seal_result,
+    CodeRole, Error, Identity, KdfParams, KeyUnlock, Opening, OpeningKind, PAPER_FILE,
+    PublishOptions, Recovered, copy_id, generate_code, inspect, new_paper_id, normalize_code, open,
+    open_answer_key, open_answer_key_files, open_result, publish, publish_with_key_files,
+    recover_code, seal_result,
 };
 use mcq_format::binary::Entry;
 use mcq_model::{Answer, Paper, Submission};
@@ -103,6 +104,7 @@ fn options(opening: Opening, end_code: Option<&str>) -> PublishOptions {
         opening,
         end_code: end_code.map(str::to_string),
         kdf: KdfParams::TESTING,
+        paper_id: None,
     }
 }
 
@@ -256,6 +258,7 @@ fn an_exam_without_opening_code_keeps_its_answers_sealed() {
             practice: false,
             end_code: Some(end_code.clone()),
             kdf: KdfParams::TESTING,
+            paper_id: None,
         },
         &mut rng,
     )
@@ -479,7 +482,8 @@ fn package_holds_the_paper_file_name() {
 }
 
 /// Reproducible outputs for other implementations: same seed, same bytes. A change here breaks
-/// every file already published, so it must come with a new format version.
+/// every file already published, so it must come with a new format version. The derived codes
+/// pin `Identity::package_code`: changing it would lose the codes of every package published.
 #[test]
 fn test_vectors_are_stable() {
     let mut rng = TestRng::new("mcq-advanced test vectors v1");
@@ -502,12 +506,15 @@ fn test_vectors_are_stable() {
 
     let actual = format!(
         "fingerprint {}\nopening code {code}\nend code {end_code}\ncopy_id {}\n\
-         identity sha256 {}\npackage sha256 {}\nresult sha256 {}\n",
+         identity sha256 {}\npackage sha256 {}\nresult sha256 {}\n\
+         derived opening code {}\nderived end code {}\n",
         teacher.public().fingerprint(),
         result.copy_id,
         hex(&Sha256::digest(&identity_file)),
         hex(&Sha256::digest(&package)),
         hex(&Sha256::digest(&result.bytes)),
+        teacher.package_code(&header.paper_id, CodeRole::Opening),
+        teacher.package_code(&header.paper_id, CodeRole::End),
     );
     let expected = include_str!("vectors.txt").replace("\r\n", "\n");
     assert_eq!(actual, expected, "\nactual vectors:\n{actual}");
@@ -552,4 +559,84 @@ fn key_files_open_with_the_answer_key_only() {
     .expect("publish");
     let (_, files) = open_answer_key_files(&plain, KeyUnlock::Practice).expect("practice");
     assert!(files.is_empty());
+}
+
+/// An exam whose codes derive from its teacher's identity and its paper id.
+fn derived_exam(label: &str, end_code: bool) -> (Identity, Vec<u8>, String, String) {
+    let mut rng = TestRng::new(label);
+    let teacher = Identity::generate(&mut rng);
+    let paper_id = new_paper_id(&mut rng);
+    let code = teacher.package_code(&paper_id, CodeRole::Opening);
+    let end = teacher.package_code(&paper_id, CodeRole::End);
+    let package = publish(
+        &teacher,
+        &sample_paper(),
+        &media(),
+        &PublishOptions {
+            paper_id: Some(paper_id),
+            ..options(Opening::Code(code.clone()), end_code.then_some(end.as_str()))
+        },
+        &mut rng,
+    )
+    .expect("publish");
+    assert_eq!(inspect(&package).expect("inspect").paper_id, paper_id);
+    (teacher, package, code, end)
+}
+
+#[test]
+fn the_teacher_finds_the_codes_again_from_the_package_alone() {
+    let (teacher, package, code, end) = derived_exam("derived", true);
+    assert_ne!(code, end);
+    assert!(normalize_code(&end).is_some());
+    // Another computer: the identity file and its passphrase are all it takes.
+    let file = teacher
+        .lock(PASSPHRASE, KdfParams::TESTING, &mut TestRng::new("lock"))
+        .expect("lock");
+    let again = Identity::unlock(&file, PASSPHRASE).expect("unlock");
+    assert_eq!(
+        recover_code(&package, &again, CodeRole::End),
+        Ok(Recovered::Code(end.clone()))
+    );
+    assert_eq!(
+        recover_code(&package, &again, CodeRole::Opening),
+        Ok(Recovered::Code(code))
+    );
+    assert!(open_answer_key(&package, KeyUnlock::EndCode(&end)).is_ok());
+}
+
+#[test]
+fn nobody_else_finds_the_codes() {
+    let (_, package, _, end) = derived_exam("derived other", true);
+    let stranger = Identity::generate(&mut TestRng::new("stranger"));
+    assert_eq!(
+        recover_code(&package, &stranger, CodeRole::End),
+        Err(Error::WrongSecret)
+    );
+    // A stranger's derivation for the same paper id gives another code.
+    let paper_id = inspect(&package).expect("inspect").paper_id;
+    assert_ne!(stranger.package_code(&paper_id, CodeRole::End), end);
+}
+
+#[test]
+fn a_package_without_end_code_says_so() {
+    let (teacher, package, _, _) = derived_exam("derived no end", false);
+    assert_eq!(
+        recover_code(&package, &teacher, CodeRole::End),
+        Ok(Recovered::Absent)
+    );
+}
+
+#[test]
+fn packages_with_random_codes_still_open_and_say_their_codes_are_unknown() {
+    let exam = exam("random codes");
+    assert_eq!(
+        recover_code(&exam.package, &exam.teacher, CodeRole::End),
+        Ok(Recovered::Unknown)
+    );
+    assert_eq!(
+        recover_code(&exam.package, &exam.teacher, CodeRole::Opening),
+        Ok(Recovered::Unknown)
+    );
+    assert!(open(&exam.package, &exam.code).is_ok());
+    assert!(open_answer_key(&exam.package, KeyUnlock::EndCode(&exam.end_code)).is_ok());
 }

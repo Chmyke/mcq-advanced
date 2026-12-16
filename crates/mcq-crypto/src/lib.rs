@@ -15,10 +15,11 @@ mod result;
 
 pub use codes::{CODE_SYMBOLS, generate_code, normalize_code};
 pub use hpke::rand_core;
-pub use identity::{Identity, PublicIdentity};
+pub use identity::{CodeRole, Identity, PublicIdentity};
 pub use package::{
-    KeyUnlock, Opening, OpeningKind, PAPER_FILE, PackageHeader, PublishOptions, StudentPackage,
-    inspect, open, open_answer_key, open_answer_key_files, publish, publish_with_key_files,
+    KeyUnlock, Opening, OpeningKind, PAPER_FILE, PackageHeader, PublishOptions, Recovered,
+    StudentPackage, inspect, new_paper_id, open, open_answer_key, open_answer_key_files, publish,
+    publish_with_key_files, recover_code,
 };
 pub use primitives::KdfParams;
 pub use result::{SealedResult, copy_id, open_result, seal_result};

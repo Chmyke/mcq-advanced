@@ -3,10 +3,13 @@
 //!
 //! The handout is generated from the answer key and never edited by hand: fix the key, then
 //! generate again. `mcq handout --check` tells when a handout no longer matches its key.
+//!
+//! `sheet` gives the order of the printed paper the Studio draws: options shuffled once, the same
+//! way every time, when the paper shuffles them, so the answer key printed apart matches it.
 
 use std::fmt::Write as _;
 
-use mcq_model::{Block, Paper, Question, Scoring};
+use mcq_model::{AnswerOption, Block, Paper, Question, Scoring};
 
 struct Labels {
     generated: &'static str,
@@ -66,11 +69,7 @@ const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /// The handout of a paper, in the paper language (French or English), with LF line ends.
 pub fn handout(paper: &Paper) -> String {
-    let labels = if paper.lang.starts_with("fr") {
-        &FR
-    } else {
-        &EN
-    };
+    let labels = labels(paper);
     let mut out = String::new();
     let _ = writeln!(out, "{}\n", labels.generated);
     let title = if paper.title.is_empty() {
@@ -83,6 +82,46 @@ pub fn handout(paper: &Paper) -> String {
         let _ = writeln!(out, "{}\n", paper.description);
     }
 
+    let ordered = in_theme_order(paper);
+    let rules = rules(paper);
+    let _ = writeln!(out, "> {}", rules.join(" "));
+    let themes: Vec<String> = paper
+        .themes
+        .iter()
+        .map(|t| {
+            let count = paper
+                .questions
+                .iter()
+                .filter(|q| q.theme_id == t.id)
+                .count();
+            format!("{} ({count})", t.title)
+        })
+        .collect();
+    if !themes.is_empty() {
+        let _ = writeln!(out, ">\n> {} {}", labels.themes, themes.join(" · "));
+    }
+
+    let mut number = 0;
+    let mut theme_id: Option<&str> = None;
+    for question in ordered {
+        if theme_id != Some(question.theme_id.as_str()) {
+            theme_id = Some(question.theme_id.as_str());
+            if let Some(theme) = paper.theme(&question.theme_id) {
+                let _ = writeln!(out, "\n## {}", theme.title);
+            }
+        }
+        number += 1;
+        let _ = writeln!(out, "\n### {} {number}\n", labels.question);
+        write_question(&mut out, question, paper.show_answer_count, labels);
+    }
+    out
+}
+
+/// The rules of the paper in its language (French or English), one sentence each: questions and
+/// answers, partial credit, duration, penalties. The handout and the printed paper start with
+/// them.
+pub fn rules(paper: &Paper) -> Vec<String> {
+    let labels = labels(paper);
     let ordered = in_theme_order(paper);
     let multiple = ordered.iter().any(|q| q.is_multiple());
     let mut rules = vec![format!(
@@ -115,37 +154,15 @@ pub fn handout(paper: &Paper) -> String {
     if paper.penalty > 0.0 {
         rules.push(labels.wrong.replace("{}", &points(paper.penalty, labels)));
     }
-    let _ = writeln!(out, "> {}", rules.join(" "));
-    let themes: Vec<String> = paper
-        .themes
-        .iter()
-        .map(|t| {
-            let count = paper
-                .questions
-                .iter()
-                .filter(|q| q.theme_id == t.id)
-                .count();
-            format!("{} ({count})", t.title)
-        })
-        .collect();
-    if !themes.is_empty() {
-        let _ = writeln!(out, ">\n> {} {}", labels.themes, themes.join(" · "));
-    }
+    rules
+}
 
-    let mut number = 0;
-    let mut theme_id: Option<&str> = None;
-    for question in ordered {
-        if theme_id != Some(question.theme_id.as_str()) {
-            theme_id = Some(question.theme_id.as_str());
-            if let Some(theme) = paper.theme(&question.theme_id) {
-                let _ = writeln!(out, "\n## {}", theme.title);
-            }
-        }
-        number += 1;
-        let _ = writeln!(out, "\n### {} {number}\n", labels.question);
-        write_question(&mut out, question, paper.show_answer_count, labels);
+fn labels(paper: &Paper) -> &'static Labels {
+    if paper.lang.starts_with("fr") {
+        &FR
+    } else {
+        &EN
     }
-    out
 }
 
 /// Questions without a theme first, then each theme's questions: the order of the source.
@@ -200,5 +217,91 @@ fn write_question(out: &mut String, question: &Question, show_count: bool, label
     }
     for (option, letter) in question.options.iter().zip(LETTERS.chars()) {
         let _ = writeln!(out, "- **{letter}.** {}", option.text);
+    }
+}
+
+/// A question of the printed paper, with its options in their printed order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetQuestion<'a> {
+    /// 1 for the first question printed.
+    pub number: usize,
+    pub question: &'a Question,
+    /// The title of the question's theme when it starts a new theme on the sheet.
+    pub theme_start: Option<&'a str>,
+    pub options: Vec<&'a AnswerOption>,
+}
+
+impl SheetQuestion<'_> {
+    /// The letters of the correct options as printed, such as `B, D`.
+    pub fn correct_letters(&self) -> String {
+        self.options
+            .iter()
+            .zip(LETTERS.chars())
+            .filter(|(option, _)| option.is_correct)
+            .map(|(_, letter)| letter.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// The printed paper: questions in theme order, as the handout gives them; options shuffled when
+/// the paper shuffles them (true or false keeps its order), drawn from the question's own ids so
+/// the order stays the same from one print to the next.
+pub fn sheet(paper: &Paper) -> Vec<SheetQuestion<'_>> {
+    let mut theme_id: Option<&str> = None;
+    in_theme_order(paper)
+        .into_iter()
+        .enumerate()
+        .map(|(k, question)| {
+            let mut theme_start = None;
+            if theme_id != Some(question.theme_id.as_str()) {
+                theme_id = Some(question.theme_id.as_str());
+                theme_start = paper.theme(&question.theme_id).map(|t| t.title.as_str());
+            }
+            let mut options: Vec<&AnswerOption> = question.options.iter().collect();
+            if paper.shuffle_options && !question.is_true_false() {
+                shuffle(&mut options, seed(question));
+            }
+            SheetQuestion {
+                number: k + 1,
+                question,
+                theme_start,
+                options,
+            }
+        })
+        .collect()
+}
+
+/// FNV-1a of the question's id and option ids: a stable seed, independent of the platform.
+fn seed(question: &Question) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        // A separator, so ("ab", "c") and ("a", "bc") differ.
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    eat(question.id.as_bytes());
+    for option in &question.options {
+        eat(option.id.as_bytes());
+    }
+    hash
+}
+
+/// Fisher-Yates driven by SplitMix64.
+fn shuffle<T>(items: &mut [T], mut state: u64) {
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    for i in (1..items.len()).rev() {
+        let j = (next() % (i as u64 + 1)) as usize;
+        items.swap(i, j);
     }
 }

@@ -804,13 +804,13 @@ fn report_settings(paper: &Paper, issues: &mut Vec<Issue>) {
             "EXPORT_SETTINGS",
             Location::Paper,
             format!(
-                "A Moodle question bank holds questions, not quiz settings: {} stay behind. Set \
-                 them in the Moodle quiz.",
+                "A Moodle question bank holds questions, not quiz settings: {} are not in the \
+                 file. Set them in the Moodle quiz.",
                 en.join(", ")
             ),
             format!(
                 "Une banque de questions Moodle contient des questions, pas les réglages du test : \
-                 {} restent en arrière. Réglez-les dans le test Moodle.",
+                 {} ne sont pas dans le fichier. Réglez-les dans le test Moodle.",
                 fr.join(", ")
             ),
         ));
@@ -822,10 +822,10 @@ fn report_settings(paper: &Paper, issues: &mut Vec<Issue>) {
             Severity::Info,
             "EXPORT_ANSWER_COUNT",
             Location::Paper,
-            "Moodle cannot tell students how many answers are correct before they answer: this \
-             paper's count stays behind.",
-            "Moodle ne peut pas annoncer aux candidats le nombre de bonnes réponses avant qu'ils \
-             répondent : celui de ce sujet reste en arrière.",
+            "Moodle has no setting to show \"2 to tick\" before students answer: in Moodle, \
+             students will not see how many answers to tick.",
+            "Moodle n'a pas de réglage pour afficher « 2 à cocher » avant la réponse : dans \
+             Moodle, les candidats ne verront pas combien de réponses cocher.",
         ));
     }
     if multiple && paper.scoring == Scoring::AllOrNothing {

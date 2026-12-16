@@ -4,10 +4,11 @@
 //! INVARIANTS: a paper with errors is never published; code is coloured and formulas converted
 //!             once, here; formulas of the explanations travel inside the answer key; the room
 //!             sheet never shows the end code, which is revealed only after hand-in; an exam
-//!             keeps its answers sealed even when it opens without a code.
+//!             keeps its answers sealed even when it opens without a code; the codes derive from
+//!             the teacher's identity and the paper id, so the teacher finds them again later.
 
 use mcq_crypto::rand_core::CryptoRng;
-use mcq_crypto::{Identity, KdfParams, Opening, PublishOptions};
+use mcq_crypto::{CodeRole, Identity, KdfParams, Opening, PublishOptions};
 use mcq_format::binary::{CODE_TOKENS_FILE, Entry, encode_code_tokens};
 use mcq_model::{Issue, Paper, Severity};
 
@@ -147,6 +148,10 @@ pub fn publish(
         return Err(PublishError::HasErrors(errors));
     }
     let files = package_files(paper, read_media)?;
+    // WHY: derived, not drawn, so a teacher who did not note the end code finds it again from
+    // the package and the identity, on any computer (`mcq_crypto::recover_code`).
+    let paper_id = mcq_crypto::new_paper_id(rng);
+    let code = |role| identity.package_code(&paper_id, role);
     let (opening, end_code) = match mode {
         Mode::Practice => (Opening::Open, None),
         Mode::Exam {
@@ -154,11 +159,11 @@ pub fn publish(
             end_code,
         } => (
             if opening_code {
-                Opening::Code(mcq_crypto::generate_code(rng))
+                Opening::Code(code(CodeRole::Opening))
             } else {
                 Opening::Open
             },
-            end_code.then(|| mcq_crypto::generate_code(rng)),
+            end_code.then(|| code(CodeRole::End)),
         ),
     };
     let options = PublishOptions {
@@ -166,6 +171,7 @@ pub fn publish(
         practice: mode == Mode::Practice,
         end_code: end_code.clone(),
         kdf,
+        paper_id: Some(paper_id),
     };
     let package = mcq_crypto::publish_with_key_files(
         identity,
@@ -188,6 +194,38 @@ pub fn publish(
         fingerprint: identity.public().fingerprint(),
         practice: mode == Mode::Practice,
     })
+}
+
+/// The name of a package: the paper's file stem and its mode, such as `algebra-exam.mcqpack`,
+/// so an exam and a practice version of the same paper never share a name. `words` are the
+/// mode words in the interface language: `[exam, practice]`.
+pub fn package_file_name(stem: &str, practice: bool, words: [&str; 2]) -> String {
+    let mode = if practice { words[1] } else { words[0] };
+    format!("{stem}-{mode}.mcqpack")
+}
+
+/// What the teacher keeps apart from the class: every code of the package. Never handed out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeacherSheet {
+    pub title: String,
+    pub file_name: String,
+    pub practice: bool,
+    pub opening_code: Option<String>,
+    pub end_code: Option<String>,
+    pub fingerprint: String,
+}
+
+impl TeacherSheet {
+    pub fn new(paper: &Paper, published: &Published, file_name: &str) -> Self {
+        Self {
+            title: paper.title.clone(),
+            file_name: file_name.to_string(),
+            practice: published.practice,
+            opening_code: published.opening_code.clone(),
+            end_code: published.end_code.clone(),
+            fingerprint: published.fingerprint.clone(),
+        }
+    }
 }
 
 /// What the room sheet shows: everything students need to start, nothing they must not see.

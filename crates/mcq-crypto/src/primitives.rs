@@ -70,6 +70,25 @@ pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+/// HMAC-SHA256 (RFC 2104) of the concatenated `parts`, for a key of at most 64 bytes.
+pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    debug_assert!(key.len() <= BLOCK, "longer keys are hashed first; none here");
+    let mut inner_pad = Zeroizing::new([0x36_u8; BLOCK]);
+    let mut outer_pad = Zeroizing::new([0x5c_u8; BLOCK]);
+    for (k, byte) in key.iter().take(BLOCK).enumerate() {
+        inner_pad[k] ^= byte;
+        outer_pad[k] ^= byte;
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad.as_ref());
+    for part in parts {
+        inner.update(part);
+    }
+    let inner: [u8; 32] = inner.finalize().into();
+    sha256(&[outer_pad.as_ref(), &inner])
+}
+
 /// Argon2id of a human secret.
 pub(crate) fn derive_key(
     secret: &[u8],
@@ -167,6 +186,23 @@ mod tests {
             ..KdfParams::CODE
         };
         assert_eq!(zero.check(), Err(Error::BadKdfParams));
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231() {
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+        // Test case 1.
+        assert_eq!(
+            hex(&hmac_sha256(&[0x0b; 20], &[b"Hi ", b"There"])),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        // Test case 2.
+        assert_eq!(
+            hex(&hmac_sha256(b"Jefe", &[b"what do ya want for nothing?"])),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
     }
 
     #[test]
