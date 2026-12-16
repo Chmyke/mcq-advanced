@@ -31,6 +31,7 @@ pub fn teacher(lang: Lang) -> Result<(Project, Correction), String> {
     let class = mcq_demo::class(mcq_demo::teacher_source(code))?;
     let identity = mcq_demo::identity();
     let mut correction = Correction::default();
+    correction.sample = true;
     let (name, bytes) = class.package;
     correction.add_file(&name, bytes, Some(&identity));
     for (name, bytes) in class.copies {

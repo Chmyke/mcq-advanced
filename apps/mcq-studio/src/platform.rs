@@ -89,6 +89,8 @@ const IDENTITY_KEY: &str = "identity";
 const PUBLISHED_KEY: &str = "published";
 /// Where the teacher's draft waits while the sample class's paper is in the editor.
 const ASIDE_KEY: &str = "aside";
+/// Where the Correct space's session is kept: sealed package and copies, and decisions.
+const CORRECTION_KEY: &str = "correction";
 
 /// Keeps `value` (base 64) under `key` in the browser's database: no size limit to speak of,
 /// unlike `localStorage`. An empty value removes the key.
@@ -162,6 +164,17 @@ pub async fn keep_published(text: String) -> bool {
 /// The paper kept by `keep_published`, if any.
 pub async fn kept_published() -> Option<String> {
     store_get(PUBLISHED_KEY).await
+}
+
+/// Keeps the Correct space's session (`Correction::session`): the files stay sealed, only the
+/// teacher's identity opens them. An empty session forgets it.
+pub async fn keep_correction(text: String) -> bool {
+    store_put(CORRECTION_KEY, text).await
+}
+
+/// The session kept by `keep_correction`, if any.
+pub async fn kept_correction() -> Option<String> {
+    store_get(CORRECTION_KEY).await
 }
 
 /// Sets the draft (a `.qcmz` in base 64) aside during the sample class; an empty value clears

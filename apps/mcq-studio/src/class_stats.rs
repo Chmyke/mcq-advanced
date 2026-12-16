@@ -3,7 +3,9 @@
 //! OWNER:   pure functions over the Correct space's report and the published key; no screen.
 //! INVARIANTS: answers are matched by their text in the published key, not by position, so
 //!             reordering or rewording answers in the editor never puts a figure on the wrong
-//!             answer (a reworded answer simply shows none).
+//!             answer (a reworded answer simply shows none). Every share is out of all the copies
+//!             that met the question, blanks included: the answers' shares and the blank one add
+//!             up with the success rate on the same base.
 
 use mcq_analysis::Report;
 use mcq_model::{Paper, Question};
@@ -31,7 +33,7 @@ impl ClassResults {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerShare {
     pub picked: u32,
-    /// Share of the answers given (blanks aside), in whole percents.
+    /// Share of the copies that met the question (blanks included), in whole percents.
     pub percent: u32,
     /// Correct in the key the copies were marked against.
     pub correct: bool,
@@ -42,6 +44,8 @@ pub struct AnswerShare {
 pub struct QuestionResults {
     pub asked: u32,
     pub blank: u32,
+    /// Share of the copies left blank, in whole percents.
+    pub blank_percent: u32,
     /// Share of the class who got it, in whole percents.
     pub percent: u32,
     pub mean_seconds: u32,
@@ -78,7 +82,7 @@ pub fn for_question(results: &ClassResults, question: &Question) -> Option<Quest
             let share = stats.options.iter().find(|s| s.id == in_key.id)?;
             Some(AnswerShare {
                 picked: share.picked,
-                percent: percent(share.rate),
+                percent: percent(share.class_rate),
                 correct: share.is_correct,
             })
         })
@@ -86,6 +90,7 @@ pub fn for_question(results: &ClassResults, question: &Question) -> Option<Quest
     Some(QuestionResults {
         asked: stats.asked,
         blank: stats.blank,
+        blank_percent: percent(stats.blank_rate()),
         percent: percent(stats.facility),
         mean_seconds: stats.mean_seconds.round() as u32,
         small_cohort: results.report.small_cohort,

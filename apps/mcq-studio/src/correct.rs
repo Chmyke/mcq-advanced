@@ -1,18 +1,24 @@
 //! The Correct space: the package and the copies go in, the class's diagnosis comes out, in the
-//! order a teacher acts on it (what to reteach, shared confusions, questions to review, copies to
-//! look at), the marks last; revision sheets to print and spreadsheets to export.
+//! order a teacher acts on it (what to reteach, shared confusions, questions to review, every
+//! question, copies to look at), the marks last; one page per question to settle its key,
+//! revision sheets to print and spreadsheets to export.
 
 use std::rc::Rc;
 
 use dioxus::prelude::*;
 use mcq_analysis::sheet::RevisionSheet;
+use mcq_analysis::text::readable;
 use mcq_analysis::timeline::{Change, Event, Timeline};
-use mcq_analysis::{Adjustment, Anomaly, Decision, Finding, Report, csv};
+use mcq_analysis::{
+    Adjustment, Anomaly, Decision, Finding, MIN_THEME_QUESTIONS, RETEACH_RATE, RETEACH_SHARE,
+    Report, TRAP_RATE, csv, decision,
+};
 use mcq_crypto::Identity;
-use mcq_grade::{Mastery, Status};
+use mcq_grade::{ACQUIRED_RATE, FRAGILE_RATE, Mastery, Status};
 use mcq_math::Formulas;
 use mcq_model::{Block, Paper, TimeExtension};
-use mcq_player::icon::{Icon, IconButton, IconMenu};
+use mcq_player::icon::{Glyph, Icon, IconButton, IconMenu};
+use mcq_player::texts::Lang as PaperLang;
 use mcq_player::{b64, markdown, render};
 
 use crate::correction::{Correction, KeptPaper, Refusal};
@@ -20,7 +26,8 @@ use crate::identity::IdentityCard;
 use crate::platform;
 use crate::preview;
 use crate::publish::Done;
-use crate::texts::{CorrectTexts, Lang, Texts, fill};
+use crate::state::{Space, Studio};
+use crate::texts::{CorrectTexts, Lang, Texts, fill, texts};
 
 fn pct(value: f64) -> String {
     format!("{:.0}", value * 100.0)
@@ -35,9 +42,24 @@ fn decimal(value: f64, digits: usize, lang: Lang) -> String {
     }
 }
 
-/// A duration as the clock shows it: `45 s` under a minute, `4 min 05 s` past it.
+/// A duration in words: `45 s` under a minute, `4 min 05 s` past it, never `04:05`, which reads
+/// as a time of day.
 fn minutes(seconds: u32) -> String {
     mcq_engine::format_duration(seconds)
+}
+
+/// The start of a question's statement as readable text, formulas written as by hand.
+fn statement_start(paper: &Paper, id: &str, max_chars: usize) -> String {
+    let text = paper
+        .question(id)
+        .map(|q| readable(&q.statement_text()))
+        .unwrap_or_default();
+    if text.chars().count() <= max_chars {
+        text
+    } else {
+        let cut: String = text.chars().take(max_chars).collect();
+        format!("{}…", cut.trim_end())
+    }
 }
 
 /// A question as the teacher knows it: its number in the paper and the start of its statement,
@@ -46,10 +68,7 @@ fn question_name(paper: &Paper, id: &str, lang: Lang) -> String {
     let Some(n) = paper.questions.iter().position(|q| q.id == id) else {
         return id.to_string();
     };
-    let start = paper
-        .question(id)
-        .map(|q| crate::state::summary(q, 45))
-        .unwrap_or_default();
+    let start = statement_start(paper, id, 45);
     match (start.is_empty(), lang) {
         (true, _) => format!("Q{}", n + 1),
         (false, Lang::Fr) => format!("Q{} « {start} »", n + 1),
@@ -139,58 +158,246 @@ fn theme_title(paper: &Paper, id: &str) -> String {
         .map_or_else(|| id.to_string(), |t| t.title.clone())
 }
 
-/// What the teacher can decide about a doubtful key, ready to click.
-struct Choices {
-    question: String,
-    /// Each distractor rendered, the rival first, with the key it would give.
-    accept: Vec<(String, Vec<String>)>,
+/// The colour of a rate by the mastery thresholds: acquired, fragile, to relearn.
+fn rate_class(rate: f64) -> &'static str {
+    if rate >= f64::from(ACQUIRED_RATE) {
+        "ok"
+    } else if rate >= f64::from(FRAGILE_RATE) {
+        "part"
+    } else {
+        "ko"
+    }
 }
 
-/// One button per distractor: on a single-answer question it replaces the key, on a multiple
-/// answer one it joins it.
-fn key_choices(paper: &Paper, formulas: &Formulas, question: &str, rival: Option<&str>) -> Choices {
-    let mut accept = Vec::new();
-    if let Some(q) = paper.question(question) {
-        let key: Vec<String> = q
-            .options
-            .iter()
-            .filter(|o| o.is_correct)
-            .map(|o| o.id.clone())
-            .collect();
-        let mut distractors: Vec<_> = q.options.iter().filter(|o| !o.is_correct).collect();
-        distractors.sort_by_key(|o| Some(o.id.as_str()) != rival);
-        for option in distractors {
-            let new_key = if key.len() > 1 {
-                let mut joined = key.clone();
-                joined.push(option.id.clone());
-                joined
-            } else {
-                vec![option.id.clone()]
-            };
-            accept.push((markdown::inline(&option.text, formulas), new_key));
+/// D in words, from reversed to good, with its colour.
+fn d_level(d: f64) -> (usize, &'static str) {
+    if d < 0.0 {
+        (0, "ko")
+    } else if d < mcq_analysis::WEAK_DISCRIMINATION {
+        (1, "part")
+    } else if d < 0.3 {
+        (2, "")
+    } else {
+        (3, "ok")
+    }
+}
+
+/// A mark's colour: under 8 and under 10 stand out, 14 and more reads as good.
+pub fn mark_class(mark: f32) -> &'static str {
+    if mark < 8.0 {
+        "ko"
+    } else if mark < 10.0 {
+        "part"
+    } else if mark >= 14.0 {
+        "ok"
+    } else {
+        ""
+    }
+}
+
+/// How a table is sorted: a column, ascending or descending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sort {
+    pub column: usize,
+    pub descending: bool,
+}
+
+impl Sort {
+    /// A click on a column: by it, ascending; on the same column again, the other way.
+    pub fn toggle(self, column: usize) -> Self {
+        if self.column == column {
+            Self {
+                column,
+                descending: !self.descending,
+            }
+        } else {
+            Self {
+                column,
+                descending: false,
+            }
         }
     }
-    Choices {
-        question: question.to_string(),
-        accept,
+}
+
+/// What the report view shows besides the report: how its tables are sorted, and what each
+/// decision changed.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ViewState {
+    pub marks: Sort,
+    pub questions: Sort,
+    /// The class mean without each decision, by question: the "before" of its effect.
+    pub before: Vec<(String, f64)>,
+}
+
+/// One student's line in the marks table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkRow {
+    pub name: String,
+    pub copy_id: String,
+    pub mark: f32,
+    pub correct: u32,
+    pub partial: u32,
+    pub wrong: u32,
+    pub blank: u32,
+    pub seconds: u32,
+    /// Listed among the copies to look at closely.
+    pub flagged: bool,
+}
+
+fn names_in(anomaly: &Anomaly) -> Vec<&str> {
+    match anomaly {
+        Anomaly::OtherPaper { .. } => Vec::new(),
+        Anomaly::Identical { first, second, .. } => vec![first, second],
+        Anomaly::SameName { name, .. }
+        | Anomaly::UnknownQuestions { name, .. }
+        | Anomaly::LeftWindow { name, .. }
+        | Anomaly::Overtime { name, .. }
+        | Anomaly::ExtraTime { name, .. }
+        | Anomaly::Fast { name, .. }
+        | Anomaly::Hurried { name, .. } => vec![name],
     }
 }
 
-/// The findings as sentences, by section.
+/// The marks table, in name order.
+pub fn mark_rows(report: &Report) -> Vec<MarkRow> {
+    let flagged: Vec<&str> = report.anomalies.iter().flat_map(names_in).collect();
+    report
+        .students
+        .iter()
+        .map(|s| MarkRow {
+            name: s.name.clone(),
+            copy_id: s.copy_id.clone(),
+            mark: s.mark,
+            correct: s.grade.correct,
+            partial: s.grade.partial,
+            wrong: s.grade.wrong,
+            blank: s.grade.unanswered,
+            seconds: s.elapsed_seconds,
+            flagged: flagged.contains(&s.name.as_str()),
+        })
+        .collect()
+}
+
+/// Sorts the marks by a column of the table (name, mark, correct, partly, wrong, blank, time);
+/// equal values stay in name order.
+pub fn sort_marks(rows: &mut [MarkRow], sort: Sort) {
+    rows.sort_by(|a, b| {
+        let order = match sort.column {
+            1 => a.mark.total_cmp(&b.mark),
+            2 => a.correct.cmp(&b.correct),
+            3 => a.partial.cmp(&b.partial),
+            4 => a.wrong.cmp(&b.wrong),
+            5 => a.blank.cmp(&b.blank),
+            6 => a.seconds.cmp(&b.seconds),
+            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        };
+        let order = if sort.descending {
+            order.reverse()
+        } else {
+            order
+        };
+        order.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
+/// One question's line in the questions table; every share is out of all the copies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestionRow {
+    /// 1-based, in the paper's order.
+    pub number: usize,
+    pub id: String,
+    pub statement: String,
+    pub success: f64,
+    pub partial: f64,
+    pub blank: f64,
+    /// The wrong option ticked most, with its share.
+    pub top_wrong: Option<(String, f64)>,
+    pub discrimination: Option<f64>,
+    pub reported: u32,
+    pub neutralized: bool,
+}
+
+/// The questions table, in the paper's order.
+pub fn question_rows(report: &Report, paper: &Paper) -> Vec<QuestionRow> {
+    report
+        .questions
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.asked > 0)
+        .map(|(k, q)| QuestionRow {
+            number: k + 1,
+            id: q.id.clone(),
+            statement: statement_start(paper, &q.id, 70),
+            success: q.facility,
+            partial: q.partial_rate(),
+            blank: q.blank_rate(),
+            top_wrong: q.top_wrong().map(|o| (o.id.clone(), o.class_rate)),
+            discrimination: q.discrimination,
+            reported: q.reported,
+            neutralized: report.decision(&q.id) == Some(&Decision::Neutralize),
+        })
+        .collect()
+}
+
+/// Sorts the questions by a column (number, statement, success, partly, blank, wrong answer
+/// chosen most, D, reports); a D not computed goes last; equal values stay in paper order.
+pub fn sort_questions(rows: &mut [QuestionRow], sort: Sort) {
+    rows.sort_by(|a, b| {
+        let order = match sort.column {
+            1 => a.statement.to_lowercase().cmp(&b.statement.to_lowercase()),
+            2 => a.success.total_cmp(&b.success),
+            3 => a.partial.total_cmp(&b.partial),
+            4 => a.blank.total_cmp(&b.blank),
+            5 => {
+                let share = |r: &QuestionRow| r.top_wrong.as_ref().map_or(0.0, |(_, s)| *s);
+                share(a).total_cmp(&share(b))
+            }
+            6 => match (a.discrimination, b.discrimination) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
+            7 => a.reported.cmp(&b.reported),
+            _ => a.number.cmp(&b.number),
+        };
+        let missing_d =
+            sort.column == 6 && (a.discrimination.is_none() || b.discrimination.is_none());
+        let order = if sort.descending && !missing_d {
+            order.reverse()
+        } else {
+            order
+        };
+        order.then(a.number.cmp(&b.number))
+    });
+}
+
+/// The findings as sentences, by section; each about a question carries its id, for its page.
 struct Lines {
     /// Each theme to reteach, with the doubtful keys to check first.
     reteach: Vec<(String, Option<String>)>,
-    traps: Vec<Sentence>,
-    /// A doubtful key comes with its choices; a line that gives D comes with what D means.
-    review: Vec<(Sentence, Option<Choices>, Option<&'static str>)>,
+    traps: Vec<(Sentence, String)>,
+    /// A line that gives D comes with what D means.
+    review: Vec<(Sentence, String, Option<&'static str>)>,
+}
+
+/// The names of the candidates who reported a question, as a list.
+fn reporters(report: &Report, question: &str) -> String {
+    report
+        .questions
+        .iter()
+        .find(|q| q.id == question)
+        .map(|q| q.reporters.join(", "))
+        .unwrap_or_default()
 }
 
 /// One sentence per finding of a kind, in the report's order.
-fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -> Lines {
+fn finding_lines(report: &Report, paper: &Paper, c: &'static CorrectTexts, lang: Lang) -> Lines {
     let d = |v: f64| decimal(v, 2, lang);
     let qname = |id: &str| question_name(paper, id, lang);
     let formulas = option_formulas(paper);
     let text = |line: String| vec![Piece::Text(line)];
+    let copies = report.students.len().to_string();
     let (mut reteach, mut traps, mut review) = (Vec::new(), Vec::new(), Vec::new());
     for finding in &report.findings {
         match finding {
@@ -200,16 +407,13 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                 doubtful,
             } => {
                 let stats = report.themes.iter().find(|t| t.id == *theme);
-                let share = stats.map_or(0.0, |t| {
-                    let n = f64::from(t.assessed().max(1));
-                    f64::from(t.fragile + t.to_relearn) / n
-                });
                 let mut line = fill(
                     c.reteach,
                     &[
                         ("theme", theme_title(paper, theme)),
                         ("rate", pct(*mean_rate)),
-                        ("share", pct(share)),
+                        ("relearn", stats.map_or(0, |t| t.to_relearn).to_string()),
+                        ("total", stats.map_or(0, |t| t.assessed()).to_string()),
                     ],
                 );
                 if let Some(course) = stats
@@ -240,10 +444,32 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                 question,
                 option,
                 rate,
-            } => traps.push(fill_quoted(
-                c.trap,
-                &[("rate", pct(*rate)), ("question", qname(question))],
-                &[("option", quoted(paper, &formulas, question, option))],
+                confirmed,
+            } => {
+                let mut line = fill_quoted(
+                    c.trap,
+                    &[("rate", pct(*rate)), ("question", qname(question))],
+                    &[("option", quoted(paper, &formulas, question, option))],
+                );
+                if !confirmed {
+                    line.push(Piece::Text(format!(
+                        " · {}",
+                        fill(c.trap_unconfirmed, &[("n", copies.clone())])
+                    )));
+                }
+                traps.push((line, question.clone()));
+            }
+            Finding::Forgotten {
+                question,
+                option,
+                rate,
+            } => traps.push((
+                fill_quoted(
+                    c.forgotten,
+                    &[("rate", pct(*rate)), ("question", qname(question))],
+                    &[("option", quoted(paper, &formulas, question, option))],
+                ),
+                question.clone(),
             )),
             Finding::KeyDoubt {
                 question,
@@ -261,15 +487,19 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                         &[("question", qname(question)), ("d", d(*discrimination))],
                     )),
                 },
-                Some(key_choices(paper, &formulas, question, rival.as_deref())),
+                question.clone(),
                 rival.is_none().then_some(c.glossary[0]),
             )),
             Finding::Reported { question, students } => review.push((
                 text(fill(
                     c.reported,
-                    &[("question", qname(question)), ("n", students.to_string())],
+                    &[
+                        ("question", qname(question)),
+                        ("n", students.to_string()),
+                        ("names", reporters(report, question)),
+                    ],
                 )),
-                None,
+                question.clone(),
                 None,
             )),
             Finding::TooHard {
@@ -278,7 +508,7 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                 blank,
             } => review.push((
                 text(too_hard_line(c, qname(question), *facility, *blank)),
-                None,
+                question.clone(),
                 None,
             )),
             Finding::DeadDistractors { question, count } => review.push((
@@ -286,13 +516,13 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                     c.dead,
                     &[("question", qname(question)), ("n", count.to_string())],
                 )),
-                None,
+                question.clone(),
                 None,
             )),
             Finding::TooEasy { question, .. } => {
                 review.push((
                     text(fill(c.too_easy, &[("question", qname(question))])),
-                    None,
+                    question.clone(),
                     None,
                 ));
             }
@@ -304,7 +534,7 @@ fn finding_lines(report: &Report, paper: &Paper, c: &CorrectTexts, lang: Lang) -
                     c.weak,
                     &[("question", qname(question)), ("d", d(*discrimination))],
                 )),
-                None,
+                question.clone(),
                 Some(c.glossary[0]),
             )),
         }
@@ -406,147 +636,304 @@ fn anomaly_line(anomaly: &Anomaly, c: &CorrectTexts) -> String {
     }
 }
 
-fn reliability_line(value: f64, c: &CorrectTexts, lang: Lang) -> String {
+/// The reliability of the marks in words, what to do with them, and the value; the index's
+/// name is left to the tooltip.
+pub fn reliability_line(value: f64, c: &CorrectTexts, lang: Lang) -> String {
     let level = match value {
-        v if v < 0.5 => c.reliability_levels[0],
-        v if v < 0.7 => c.reliability_levels[1],
-        v if v < 0.8 => c.reliability_levels[2],
-        _ => c.reliability_levels[3],
+        v if v < 0.5 => 0,
+        v if v < 0.7 => 1,
+        v if v < 0.8 => 2,
+        _ => 3,
     };
     fill(
         c.reliability,
         &[
             ("value", decimal(value, 2, lang)),
-            ("level", level.to_string()),
+            ("level", c.reliability_levels[level].to_string()),
+            ("advice", c.reliability_advice[level].to_string()),
         ],
     )
 }
 
-/// The decisions in force, one sentence each with the question they are about.
+/// The thresholds of acquired, fragile and to relearn, and the rule of a theme to reteach, as
+/// the code applies them.
+pub fn themes_legend(c: &CorrectTexts) -> String {
+    let whole = |v: f64| format!("{:.0}", v * 100.0);
+    fill(
+        c.themes_legend,
+        &[
+            ("acquired", whole(f64::from(ACQUIRED_RATE))),
+            ("fragile", whole(f64::from(FRAGILE_RATE))),
+            (
+                "below",
+                format!("{:.0}", f64::from(ACQUIRED_RATE) * 100.0 - 1.0),
+            ),
+            ("rate", whole(RETEACH_RATE)),
+            ("share", whole(RETEACH_SHARE)),
+            ("min", MIN_THEME_QUESTIONS.to_string()),
+        ],
+    )
+}
+
+/// The decisions in force, one sentence each with the question they are about and what it
+/// changed to the class mean.
 fn decision_lines(
     report: &Report,
     paper: &Paper,
+    before: &[(String, f64)],
     c: &CorrectTexts,
     lang: Lang,
 ) -> Vec<(String, Sentence)> {
     let formulas = option_formulas(paper);
-    let neutralized = report
-        .adjustments
-        .iter()
-        .filter(|a| a.decision == Decision::Neutralize)
-        .count();
-    let graded = paper.questions.len().saturating_sub(neutralized);
+    let graded = report.graded_questions();
+    let quote_all = |question: &str, options: &[String]| {
+        options
+            .iter()
+            .map(|o| quoted(paper, &formulas, question, o))
+            .collect::<Vec<_>>()
+            .join("», «")
+    };
     report
         .adjustments
         .iter()
         .map(|a| {
-            let line = match &a.decision {
+            let name = question_name(paper, &a.question, lang);
+            let mut line = match &a.decision {
                 Decision::Neutralize => vec![Piece::Text(fill(
                     c.decided_neutral,
-                    &[
-                        ("question", question_name(paper, &a.question, lang)),
-                        ("n", graded.to_string()),
-                    ],
+                    &[("question", name), ("n", graded.to_string())],
                 ))],
                 Decision::Rekey(options) => fill_quoted(
                     c.decided_rekey,
-                    &[("question", question_name(paper, &a.question, lang))],
-                    &[(
-                        "options",
-                        options
-                            .iter()
-                            .map(|o| quoted(paper, &formulas, &a.question, o))
-                            .collect::<Vec<_>>()
-                            .join("», «"),
-                    )],
+                    &[("question", name)],
+                    &[("options", quote_all(&a.question, options))],
+                ),
+                Decision::AcceptAlso(options) => fill_quoted(
+                    c.decided_accept,
+                    &[("question", name)],
+                    &[("options", quote_all(&a.question, options))],
                 ),
             };
+            if let (Some((_, was)), Some(now)) = (
+                before.iter().find(|(q, _)| *q == a.question),
+                report.mean_mark,
+            ) {
+                line.push(Piece::Text(format!(
+                    " · {}",
+                    fill(
+                        c.effect,
+                        &[
+                            ("before", decimal(*was, 1, lang)),
+                            ("after", decimal(now, 1, lang)),
+                        ],
+                    )
+                )));
+            }
             (a.question.clone(), line)
         })
         .collect()
 }
 
-/// What the report view hands back: a revision sheet to open, or a decision on the key.
+/// What the report view hands back.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReportAction {
     Sheet(String),
     Timeline(String),
+    /// The page of a question: its answers and the decision on its key.
+    Question(String),
+    /// The question in the editor.
+    Edit(String),
     Decide(Adjustment),
     Undo(String),
+    SortMarks(usize),
+    SortQuestions(usize),
+    PrintSheets,
+}
+
+/// The decisions in force, each with its effect and a way back.
+fn decisions_view(
+    report: &Report,
+    paper: &Paper,
+    before: &[(String, f64)],
+    c: &'static CorrectTexts,
+    lang: Lang,
+    on_action: EventHandler<ReportAction>,
+) -> Element {
+    let decisions = decision_lines(report, paper, before, c, lang);
+    rsx! {
+        if !decisions.is_empty() {
+            div { class: "decisions", role: "status",
+                h3 { "{c.decisions_title}" }
+                ul {
+                    for (question, line) in decisions {
+                        li { key: "{question}", class: "decision", {sentence_view(line)} " "
+                            IconButton { icon: Icon::Undo, label: c.undo, tip: c.tip_undo, shown: true, onclick: { let q = question.clone(); move |_| on_action.call(ReportAction::Undo(q.clone())) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A sortable column header: a button that says what it sorts and which way.
+fn sort_header(
+    label: &'static str,
+    column: usize,
+    sort: Sort,
+    numeric: bool,
+    c: &CorrectTexts,
+    on_sort: EventHandler<usize>,
+) -> Element {
+    let state = match (sort.column == column, sort.descending) {
+        (false, _) => "none",
+        (true, false) => "ascending",
+        (true, true) => "descending",
+    };
+    let arrow = match state {
+        "ascending" => " ▲",
+        "descending" => " ▼",
+        _ => "",
+    };
+    let tip = fill(c.sort_by, &[("column", label.to_string())]);
+    rsx! {
+        th { key: "{column}", scope: "col", class: if numeric { "num" } else { "" }, "aria-sort": "{state}",
+            button { class: "sort", title: "{tip}",
+                onclick: move |_| on_sort.call(column),
+                "{label}{arrow}"
+            }
+        }
+    }
+}
+
+/// The marks counted in bands of 2 points, as bars; the figures read aloud as one sentence.
+fn histogram_view(report: &Report, c: &CorrectTexts) -> Element {
+    let bins = report.histogram();
+    let top = bins.iter().map(|b| b.count).max().unwrap_or(0).max(1);
+    let say = |b: &mcq_analysis::Bin| {
+        fill(
+            c.histogram_bar,
+            &[
+                ("from", format!("{:.0}", b.from)),
+                ("to", format!("{:.0}", b.to)),
+                ("n", b.count.to_string()),
+            ],
+        )
+    };
+    let label = bins.iter().map(say).collect::<Vec<_>>().join(" ; ");
+    let bars: Vec<(String, usize, String, &'static str)> = bins
+        .iter()
+        .map(|b| {
+            let middle = (b.from + b.to) / 2.0;
+            // WHY: a share of the tallest bar, from 0 to 100.
+            let height = format!("{:.0}", b.count as f64 / top as f64 * 100.0);
+            (
+                format!("{:.0}", b.from),
+                b.count,
+                height,
+                mark_class(middle as f32),
+            )
+        })
+        .collect();
+    rsx! {
+        figure { class: "histogram",
+            figcaption { class: "muted small-text", "{c.histogram_title}" }
+            div { class: "bars", role: "img", "aria-label": "{label}",
+                for (k, (from, count, height, class)) in bars.into_iter().enumerate() {
+                    div { key: "{k}", class: "bin",
+                        span { class: "count", if count > 0 { "{count}" } }
+                        span { class: "fill {class}", style: "--height: {height}%" }
+                        span { class: "from", "{from}" }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The whole diagnosis, as text lines a test can read and a teacher can act on.
 pub fn report_view(
     report: &Report,
     paper: &Paper,
+    view: &ViewState,
     t: &'static Texts,
     lang: Lang,
     on_action: EventHandler<ReportAction>,
 ) -> Element {
     let c = t.correction;
-    let decisions = decision_lines(report, paper, c, lang);
-    let summary = fill(
-        c.summary,
-        &[
-            ("n", report.students.len().to_string()),
-            ("mean", decimal(report.mean_mark.unwrap_or(0.0), 1, lang)),
-            (
-                "median",
-                decimal(report.median_mark.unwrap_or(0.0), 1, lang),
-            ),
-            (
-                "minutes",
-                // WHY: a mean of seconds, rounded and clamped before the cast.
-                minutes(
-                    report
-                        .mean_seconds
-                        .unwrap_or(0.0)
-                        .round()
-                        .clamp(0.0, f64::from(u32::MAX)) as u32,
-                ),
-            ),
-        ],
+    let marks = report.marks();
+    let summary = marks.map(|m| {
+        fill(
+            c.summary,
+            &[
+                ("n", m.count.to_string()),
+                ("mean", decimal(m.mean, 1, lang)),
+                ("median", decimal(m.median, 1, lang)),
+            ],
+        )
+    });
+    // WHY: a mean of seconds, rounded and clamped before the cast.
+    let mean_time = minutes(
+        report
+            .mean_seconds
+            .unwrap_or(0.0)
+            .round()
+            .clamp(0.0, f64::from(u32::MAX)) as u32,
     );
+    let spread = marks.map(|m| match m.std_dev {
+        Some(sd) => fill(
+            c.spread,
+            &[
+                ("sd", decimal(sd, 1, lang)),
+                ("min", decimal(m.min, 1, lang)),
+                ("max", decimal(m.max, 1, lang)),
+                ("minutes", mean_time.clone()),
+            ],
+        ),
+        None => fill(c.spread_single, &[("minutes", mean_time.clone())]),
+    });
     let reliability = report.reliability.map(|r| reliability_line(r, c, lang));
     let Lines {
         reteach,
         traps,
         review,
     } = finding_lines(report, paper, c, lang);
-    let thin: Vec<String> = report
+    type ThemeRow = (String, String, String, f64, u32, u32, u32);
+    let themes: Vec<ThemeRow> = report
         .themes
         .iter()
-        .filter(|th| th.questions > 0 && !th.is_diagnostic())
+        .filter(|th| th.questions > 0)
         .map(|th| {
-            fill(
-                c.thin_theme,
-                &[("theme", th.title.clone()), ("n", th.questions.to_string())],
+            (
+                th.title.clone(),
+                th.questions.to_string(),
+                if th.is_diagnostic() {
+                    String::new()
+                } else {
+                    fill(c.theme_indicative, &[("n", th.questions.to_string())])
+                },
+                th.mean_rate,
+                th.acquired,
+                th.fragile,
+                th.to_relearn,
             )
         })
         .collect();
+    let legend = themes_legend(c);
     let anomalies: Vec<String> = report
         .anomalies
         .iter()
         .map(|a| anomaly_line(a, c))
         .collect();
-    // Name, mark, correct, partly correct, wrong, blank, time, copy id (the row's key).
-    type MarkRow = (String, String, u32, u32, u32, u32, String, String);
-    let rows: Vec<MarkRow> = report
-        .students
-        .iter()
-        .map(|s| {
-            (
-                s.name.clone(),
-                decimal(f64::from(s.mark), 1, lang),
-                s.grade.correct,
-                s.grade.partial,
-                s.grade.wrong,
-                s.grade.unanswered,
-                minutes(s.elapsed_seconds),
-                s.copy_id.clone(),
-            )
-        })
-        .collect();
+    let mut rows = mark_rows(report);
+    sort_marks(&mut rows, view.marks);
+    let mut questions = question_rows(report, paper);
+    sort_questions(&mut questions, view.questions);
+    let formulas = option_formulas(paper);
+    let small = report
+        .small_cohort
+        .then(|| fill(c.small_cohort, &[("n", report.students.len().to_string())]));
+    let traps_hint = fill(c.traps_hint, &[("rate", pct(TRAP_RATE))]);
     // The sections are numbered in the order a teacher acts on them; the copies to look at
     // closely only show when there are some, and the numbers follow what is shown.
     let numbered: Vec<String> = {
@@ -554,6 +941,7 @@ pub fn report_view(
             (c.reteach_title, true),
             (c.traps_title, true),
             (c.review_title, true),
+            (c.questions_title, true),
             (c.anomalies_title, !anomalies.is_empty()),
             (c.marks_title, true),
         ];
@@ -566,16 +954,50 @@ pub fn report_view(
             })
             .collect()
     };
+    // Each question's cells, ready to show: the wrong answer chosen most rendered, D in words.
+    type QuestionCells = (
+        QuestionRow,
+        Option<(String, String)>,
+        String,
+        String,
+        &'static str,
+    );
+    let question_cells: Vec<QuestionCells> = questions
+        .into_iter()
+        .map(|row| {
+            let wrong = row
+                .top_wrong
+                .as_ref()
+                .map(|(o, s)| (quoted(paper, &formulas, &row.id, o), pct(*s)));
+            let (value, words, class) = match row.discrimination {
+                Some(d) => {
+                    let (k, class) = d_level(d);
+                    (decimal(d, 2, lang), c.d_words[k].to_string(), class)
+                }
+                None => (String::new(), c.d_none.to_string(), "muted"),
+            };
+            (row, wrong, value, words, class)
+        })
+        .collect();
+    let sort_questions_by =
+        EventHandler::new(move |column| on_action.call(ReportAction::SortQuestions(column)));
+    let sort_marks_by =
+        EventHandler::new(move |column| on_action.call(ReportAction::SortMarks(column)));
     rsx! {
         section { class: "card report-head",
-            p { class: "big-line", "{summary}" }
-            if let Some(line) = reliability { p { title: "{c.glossary[1]}", "{line}" } }
-            if report.small_cohort { p { class: "notice warn", "{c.small_cohort}" } }
-            if !report.items_computed { p { class: "muted", "{c.items_not_computed}" } }
-            if report.items_computed {
-                details { class: "glossary",
-                    summary { "{c.glossary_title}" }
-                    ul { for (k, line) in c.glossary.iter().enumerate() { li { key: "{k}", "{line}" } } }
+            if let Some(summary) = summary { p { class: "big-line", "{summary}" } }
+            if let Some(spread) = spread { p { "{spread}" } }
+            {histogram_view(report, c)}
+            if let Some(line) = reliability {
+                p { class: "reliability", title: "{c.reliability_tip}", Glyph { icon: Icon::Info } " {line}" }
+            }
+            if let Some(small) = small { p { class: "muted", "{small}" } }
+            if !report.items_computed { p { class: "notice warn", "{c.items_not_computed}" } }
+            details { class: "glossary",
+                summary { "{c.glossary_title}" }
+                ul {
+                    for (k, line) in c.glossary.iter().enumerate() { li { key: "{k}", "{line}" } }
+                    li { "{legend}" }
                 }
             }
         }
@@ -589,77 +1011,130 @@ pub fn report_view(
                     }
                 }
             }
-            for (k, line) in thin.into_iter().enumerate() { p { key: "{k}", class: "muted", "{line}" } }
-        }
-        section { class: "card finding-group",
-            h2 { "{numbered[1]}" }
-            if traps.is_empty() { p { class: "ok-note", "{c.traps_none}" } }
-            ul { for (k, line) in traps.into_iter().enumerate() { li { key: "{k}", {sentence_view(line)} } } }
-        }
-        section { class: "card finding-group",
-            h2 { "{numbered[2]}" }
-            if !decisions.is_empty() {
-                div { class: "decisions",
-                    h3 { "{c.decisions_title}" }
-                    ul {
-                        for (question, line) in decisions {
-                            li { key: "{question}", class: "decision", {sentence_view(line)} " "
-                                IconButton { icon: Icon::Undo, label: c.undo, tip: c.tip_undo, onclick: { let q = question.clone(); move |_| on_action.call(ReportAction::Undo(q.clone())) } }
+            div { class: "table-scroll",
+                table { class: "marks themes",
+                    thead { tr {
+                        for (k, col) in c.themes_columns.iter().enumerate() {
+                            th { key: "{k}", scope: "col", class: if k > 0 { "num" } else { "" }, "{col}" }
+                        }
+                    } }
+                    tbody {
+                        for (k, (title, count, indicative, rate, acquired, fragile, relearn)) in themes.into_iter().enumerate() {
+                            tr { key: "{k}",
+                                th { scope: "row", "{title}" }
+                                td { class: "num", "{count}" if !indicative.is_empty() { br {} span { class: "muted small-text", "{indicative}" } } }
+                                td { class: "num",
+                                    span { class: "meter {rate_class(rate)}", style: "--share: {pct(rate)}%" }
+                                    " {pct(rate)} %"
+                                }
+                                td { class: "num", span { class: "pill ok", "{acquired}" } }
+                                td { class: "num", span { class: "pill part", "{fragile}" } }
+                                td { class: "num", span { class: "pill ko", "{relearn}" } }
                             }
                         }
                     }
                 }
             }
+            p { class: "muted small-text", "{legend}" }
+        }
+        section { class: "card finding-group",
+            h2 { "{numbered[1]}" }
+            if traps.is_empty() { p { class: if report.small_cohort { "muted" } else { "ok-note" }, "{c.traps_none}" } }
+            ul {
+                for (k, (line, question)) in traps.into_iter().enumerate() {
+                    li { key: "{k}", {sentence_view(line)} " "
+                        IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
+                    }
+                }
+            }
+            p { class: "muted small-text", "{traps_hint}" }
+        }
+        section { class: "card finding-group",
+            h2 { "{numbered[2]}" }
+            {decisions_view(report, paper, &view.before, c, lang, on_action)}
             if review.is_empty() { p { class: "ok-note", "{c.review_none}" } }
             ul {
-                for (k, (line, choices, hint)) in review.into_iter().enumerate() {
-                    li { key: "{k}", title: hint, {sentence_view(line)}
-                        if let Some(choices) = choices {
-                            div { class: "key-choices",
-                                p { class: "muted", "{c.decide_hint}" }
-                                div { class: "actions",
-                                    button { class: "small", onclick: { let q = choices.question.clone(); move |_| on_action.call(ReportAction::Decide(Adjustment::neutralize(&q))) }, "{c.neutralize}" }
-                                    for (j, (text, key)) in choices.accept.into_iter().enumerate() {
-                                        button { key: "{j}", class: "small",
-                                            onclick: {
-                                                let q = choices.question.clone();
-                                                move |_| on_action.call(ReportAction::Decide(Adjustment { question: q.clone(), decision: Decision::Rekey(key.clone()) }))
-                                            },
-                                            {sentence_view(fill_quoted(c.accept, &[], &[("option", text)]))}
-                                        }
+                for (k, (line, question, hint)) in review.into_iter().enumerate() {
+                    li { key: "{k}", title: hint, {sentence_view(line)} " "
+                        IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
+                    }
+                }
+            }
+        }
+        section { class: "card",
+            h2 { "{numbered[3]}" }
+            div { class: "table-scroll",
+                table { class: "marks questions",
+                    thead { tr {
+                        for (k, col) in c.questions_columns.iter().enumerate() {
+                            {sort_header(col, k, view.questions, !matches!(k, 1 | 5), c, sort_questions_by)}
+                        }
+                        th { scope: "col", span { class: "sr-only", "{c.open_question}" } }
+                    } }
+                    tbody {
+                        for (row, wrong, value, words, class) in question_cells {
+                            tr { key: "{row.id}", class: if row.neutralized { "neutralized" } else { "" },
+                                td { class: "num", "Q{row.number}" }
+                                th { scope: "row", "{row.statement}" }
+                                td { class: "num", span { class: "meter {rate_class(row.success)}", style: "--share: {pct(row.success)}%" } " {pct(row.success)} %" }
+                                td { class: "num", "{pct(row.partial)} %" }
+                                td { class: "num", "{pct(row.blank)} %" }
+                                td {
+                                    if let Some((html, share)) = wrong {
+                                        span { class: "quoted", dangerous_inner_html: "{html}" }
+                                        " ({share} %)"
                                     }
+                                }
+                                td { class: "num d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
+                                td { class: "num",
+                                    if row.reported > 0 { span { class: "pill part", Glyph { icon: Icon::Flag } " {row.reported}" } }
+                                }
+                                td { class: "row-actions",
+                                    IconButton { icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: { let id = row.id.clone(); move |_| on_action.call(ReportAction::Question(id.clone())) } }
                                 }
                             }
                         }
                     }
                 }
             }
+            p { class: "muted small-text", "{c.d_legend}" }
         }
         if !anomalies.is_empty() {
             section { class: "card finding-group",
-                h2 { "{numbered[3]}" }
+                h2 { "{numbered[4]}" }
                 p { class: "muted", "{c.anomalies_hint}" }
                 ul { for (k, line) in anomalies.into_iter().enumerate() { li { key: "{k}", "{line}" } } }
             }
         }
         section { class: "card",
-            h2 { "{numbered[4]}" }
+            h2 { "{numbered[5]}" }
+            div { class: "actions",
+                IconButton { icon: Icon::Print, label: c.print_all, shown: true, onclick: move |_| on_action.call(ReportAction::PrintSheets) }
+            }
             div { class: "table-scroll",
                 table { class: "marks",
-                    thead { tr { for (k, col) in c.columns.iter().enumerate() { th { key: "{k}", scope: "col", "{col}" } } td {} } }
+                    thead { tr {
+                        for (k, col) in c.columns.iter().take(7).enumerate() {
+                            {sort_header(col, k, view.marks, k > 0, c, sort_marks_by)}
+                        }
+                        th { scope: "col", "{c.columns[7]}" }
+                    } }
                     tbody {
-                        for (name, mark, right, partial, wrong, blank, mins, copy_id) in rows {
-                            tr { key: "{copy_id}",
-                                th { scope: "row", "{name}" }
-                                td { class: "num", "{mark}" }
-                                td { class: "num", "{right}" }
-                                td { class: "num", "{partial}" }
-                                td { class: "num", "{wrong}" }
-                                td { class: "num", "{blank}" }
-                                td { class: "num", "{mins}" }
+                        for row in rows {
+                            tr { key: "{row.copy_id}",
+                                th { scope: "row",
+                                    "{row.name}"
+                                    if row.flagged { " " span { class: "pill part flag", title: "{c.flagged}", Glyph { icon: Icon::Warning } span { class: "sr-only", "{c.flagged}" } } }
+                                }
+                                td { class: "num mark {mark_class(row.mark)}", "{decimal(f64::from(row.mark), 1, lang)}" }
+                                td { class: "num", "{row.correct}" }
+                                td { class: "num", "{row.partial}" }
+                                td { class: "num", "{row.wrong}" }
+                                td { class: "num", "{row.blank}" }
+                                td { class: "num", "{minutes(row.seconds)}" }
                                 td { class: "row-actions",
-                                    IconButton { icon: Icon::Sheet, label: c.open_sheet, tip: c.tip_open_sheet, onclick: { let copy_id = copy_id.clone(); move |_| on_action.call(ReportAction::Sheet(copy_id.clone())) } }
-                                    IconButton { icon: Icon::Clock, label: c.open_timeline, tip: c.tip_open_timeline, onclick: { let copy_id = copy_id.clone(); move |_| on_action.call(ReportAction::Timeline(copy_id.clone())) } }
+                                    IconButton { icon: Icon::Sheet, label: c.open_sheet, tip: c.tip_open_sheet, shown: true, onclick: { let copy_id = row.copy_id.clone(); move |_| on_action.call(ReportAction::Sheet(copy_id.clone())) } }
+                                    IconButton { icon: Icon::Clock, label: c.open_timeline, tip: c.tip_open_timeline, shown: true, onclick: { let copy_id = row.copy_id.clone(); move |_| on_action.call(ReportAction::Timeline(copy_id.clone())) } }
                                 }
                             }
                         }
@@ -670,11 +1145,199 @@ pub fn report_view(
     }
 }
 
-fn clock(seconds: u32) -> String {
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+fn share_of(count: u32, of: u32) -> f64 {
+    if of == 0 {
+        0.0
+    } else {
+        f64::from(count) / f64::from(of)
+    }
 }
 
-/// One copy's timeline: a summary, a strip along the exam's duration, then each moment.
+/// One question's page: its statement, how the class answered (every share out of all the
+/// copies, the blanks on a line of their own), D in words, the candidates who reported it, and
+/// the teacher's decision on its key, whatever the figures say.
+pub fn question_view(
+    report: &Report,
+    paper: &Paper,
+    id: &str,
+    before: &[(String, f64)],
+    t: &'static Texts,
+    lang: Lang,
+    on_action: EventHandler<ReportAction>,
+) -> Element {
+    let c = t.correction;
+    let (Some(stats), Some(question)) = (
+        report.questions.iter().find(|q| q.id == id),
+        paper.question(id),
+    ) else {
+        return rsx! {};
+    };
+    let number = paper
+        .questions
+        .iter()
+        .position(|q| q.id == id)
+        .map_or(0, |i| i + 1);
+    let texts = preview::student_texts(question);
+    let formulas = preview::formulas(&texts);
+    let tokens = preview::tokens(question);
+    let mut code_index = 0;
+    let body: Vec<Element> = question
+        .body
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text(text) => {
+                let html = markdown::block(text, &formulas);
+                Some(rsx! { div { class: "prose", dangerous_inner_html: "{html}" } })
+            }
+            Block::Code(code) => {
+                let tok = tokens.get(code_index);
+                code_index += 1;
+                Some(render::code_block(code, tok))
+            }
+            Block::Media(_) => None,
+        })
+        .collect();
+    // The key in force: a corrected key shows as the copies were marked.
+    let (key, applied) = decision::apply(paper, &report.adjustments);
+    let in_force = key.question(id).unwrap_or(question);
+    let accepted = decision::accepted(&applied, id);
+    let asked = stats.asked;
+    type AnswerRow = (char, String, String, u32, bool, bool);
+    let rows: Vec<AnswerRow> = in_force
+        .options
+        .iter()
+        .zip(&stats.options)
+        .enumerate()
+        .map(|(k, (option, share))| {
+            (
+                char::from(b'A' + (k % 26) as u8),
+                markdown::inline(&option.text, &formulas),
+                pct(share.class_rate),
+                share.picked,
+                option.is_correct,
+                accepted.contains(&option.id),
+            )
+        })
+        .collect();
+    let figures = fill(
+        c.question_figures,
+        &[
+            ("right", pct(share_of(stats.right, asked))),
+            ("partial", pct(stats.partial_rate())),
+            ("blank", pct(stats.blank_rate())),
+            ("n", asked.to_string()),
+        ],
+    );
+    let d_line = stats.discrimination.map(|d| {
+        let (k, class) = d_level(d);
+        (
+            fill(
+                c.question_d,
+                &[
+                    ("d", decimal(d, 2, lang)),
+                    ("words", c.d_words[k].to_string()),
+                ],
+            ),
+            class,
+        )
+    });
+    let reported = (stats.reported > 0).then(|| {
+        fill(
+            c.question_reported,
+            &[
+                ("n", stats.reported.to_string()),
+                ("names", stats.reporters.join(", ")),
+            ],
+        )
+    });
+    // Every decision is open on every question: Neutralize; for each wrong option of the key as
+    // published, accept it as well, and on a single-answer question make it the key.
+    let single = question.correct_count() == 1;
+    let choices: Vec<(String, Adjustment, Option<Adjustment>)> = question
+        .options
+        .iter()
+        .filter(|o| !o.is_correct)
+        .map(|o| {
+            (
+                markdown::inline(&o.text, &formulas),
+                decision::also(&report.adjustments, id, &o.id),
+                single.then(|| Adjustment::rekey(id, &[o.id.as_str()])),
+            )
+        })
+        .filter(|(_, also, _)| report.decision(id) != Some(&also.decision))
+        .collect();
+    let decided: Vec<(String, f64)> = before.iter().filter(|(q, _)| q == id).cloned().collect();
+    let mine = Report {
+        adjustments: report
+            .adjustments
+            .iter()
+            .filter(|a| a.question == id)
+            .cloned()
+            .collect(),
+        ..report.clone()
+    };
+    let neutralized = report.decision(id) == Some(&Decision::Neutralize);
+    let title = fill(c.question_title, &[("n", number.to_string())]);
+    let blank_share = pct(stats.blank_rate());
+    let blank_count = stats.blank;
+    let distribution = fill(c.distribution, &[("n", asked.to_string())]);
+    let edit_id = id.to_string();
+    let neutral_id = id.to_string();
+    rsx! {
+        section { class: "card question-page",
+            h1 { "{title}" }
+            for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
+            p { "{figures}" }
+            if let Some((line, class)) = d_line { p { class: "d {class}", title: "{c.glossary[0]}", "{line}" } }
+            if let Some(line) = reported { p { class: "notice warn", Glyph { icon: Icon::Flag } " {line}" } }
+            h2 { "{distribution}" }
+            ul { class: "class-answers",
+                for (k, (letter, text, share, picked, right, also)) in rows.into_iter().enumerate() {
+                    li { key: "{k}",
+                        span { class: "class-letter", "{letter}" }
+                        span { class: "class-text quoted", dangerous_inner_html: "{text}" }
+                        span { class: if right || also { "class-bar correct" } else { "class-bar" }, style: "--share: {share}%" }
+                        span { class: "class-figure", "{share} % ({picked})" }
+                        if right { span { class: "class-right", Glyph { icon: Icon::Check } " {c.right_answer}" } }
+                        if also { span { class: "class-right", Glyph { icon: Icon::Check } " {c.also_accepted}" } }
+                    }
+                }
+                li { class: "class-blank",
+                    span { class: "class-letter" }
+                    span { class: "class-text", "{c.blank_row}" }
+                    span { class: "class-bar blank", style: "--share: {blank_share}%" }
+                    span { class: "class-figure", "{blank_share} % ({blank_count})" }
+                }
+            }
+            h2 { "{c.decide_title}" }
+            {decisions_view(&mine, paper, &decided, c, lang, on_action)}
+            p { class: "muted", "{c.decide_hint}" }
+            div { class: "actions key-choices",
+                if !neutralized {
+                    button { class: "small", onclick: move |_| on_action.call(ReportAction::Decide(Adjustment::neutralize(&neutral_id))), "{c.neutralize}" }
+                }
+                for (k, (text, also, replace)) in choices.into_iter().enumerate() {
+                    button { key: "a{k}", class: "small",
+                        onclick: move |_| on_action.call(ReportAction::Decide(also.clone())),
+                        {sentence_view(fill_quoted(c.accept_also, &[], &[("option", text.clone())]))}
+                    }
+                    if let Some(replace) = replace {
+                        button { key: "r{k}", class: "small",
+                            onclick: move |_| on_action.call(ReportAction::Decide(replace.clone())),
+                            {sentence_view(fill_quoted(c.replace_key, &[], &[("option", text.clone())]))}
+                        }
+                    }
+                }
+            }
+            div { class: "actions",
+                IconButton { icon: Icon::Pen, label: c.open_in_editor, shown: true, onclick: move |_| on_action.call(ReportAction::Edit(edit_id.clone())) }
+            }
+        }
+    }
+}
+
+/// One copy's timeline: a summary, a strip along the exam's duration with its legend, then each
+/// moment, coloured as it was graded.
 pub fn timeline_view(
     name: &str,
     timeline: &Timeline,
@@ -722,31 +1385,29 @@ pub fn timeline_view(
                     &[("question", qname(question_id))],
                     &[("options", options.join("», «"))],
                 );
-                let right = *status == Status::Correct;
                 let verdict = match status {
                     Status::Correct => c.tl_right,
                     Status::Partial => c.tl_partly,
                     Status::Wrong | Status::Unanswered => c.tl_wrong,
                 };
                 let mut tail = format!(" ({verdict})");
-                let class = match change {
-                    Some(change) => {
-                        let k = match change {
-                            Change::RightToWrong => 0,
-                            Change::WrongToRight => 1,
-                            Change::WrongToWrong => 2,
-                        };
-                        tail.push_str(&format!(" · {}", c.tl_changes[k]));
-                        match change {
-                            Change::RightToWrong => "tl-change bad",
-                            Change::WrongToRight => "tl-change good",
-                            Change::WrongToWrong => "tl-change",
-                        }
-                    }
-                    None if right => "tl-answer good",
-                    None if *status == Status::Partial => "tl-answer",
-                    None => "tl-answer bad",
+                // The colour says how the answer now stands: right, partly right or wrong.
+                let class = match (change, status) {
+                    (Some(_), Status::Correct) => "tl-change good",
+                    (Some(_), Status::Partial) => "tl-change part",
+                    (Some(_), _) => "tl-change bad",
+                    (None, Status::Correct) => "tl-answer good",
+                    (None, Status::Partial) => "tl-answer part",
+                    (None, _) => "tl-answer bad",
                 };
+                if let Some(change) = change {
+                    let k = match change {
+                        Change::RightToWrong => 0,
+                        Change::WrongToRight => 1,
+                        Change::WrongToWrong => 2,
+                    };
+                    tail.push_str(&format!(" · {}", c.tl_changes[k]));
+                }
                 line.push(Piece::Text(tail));
                 (line, class)
             }
@@ -774,13 +1435,19 @@ pub fn timeline_view(
             format!("{width:.2}"),
             class,
         ));
-        rows.push((clock(moment.seconds), line, class));
+        rows.push((minutes(moment.seconds), line, class));
     }
-    let total = clock(timeline.elapsed_seconds);
+    let heading = fill(
+        c.timeline_name,
+        &[
+            ("name", name.to_string()),
+            ("duration", minutes(timeline.elapsed_seconds)),
+        ],
+    );
     rsx! {
         section { class: "card printable timeline",
             h1 { "{c.timeline_title}" }
-            p { strong { "{name}" } " · {total}" }
+            p { strong { "{heading}" } }
             p { class: "muted", "{c.timeline_hint}" }
             p { "{summary}" }
             if rows.is_empty() { p { "{c.timeline_empty}" } } else {
@@ -789,9 +1456,10 @@ pub fn timeline_view(
                         span { key: "{k}", class: "mark {class}", style: "left: {left}%; width: {width}%" }
                     }
                 }
+                p { class: "muted small-text timeline-legend", "{c.timeline_legend}" }
                 ol { class: "timeline-list",
                     for (k, (time, line, class)) in rows.into_iter().enumerate() {
-                        li { key: "{k}", class: "{class}", span { class: "mono time", "{time}" } " " {sentence_view(line)} }
+                        li { key: "{k}", class: "{class}", span { class: "time", "{time}" } " " {sentence_view(line)} }
                     }
                 }
             }
@@ -799,21 +1467,27 @@ pub fn timeline_view(
     }
 }
 
-/// A student's revision sheet, ready to print.
+/// A student's revision sheet, ready to print, in the language it is given.
 pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Element {
     let c = t.correction;
     let mark = decimal(f64::from(sheet.mark), 1, lang);
-    let themes: Vec<(String, String, &'static str, bool)> = sheet
+    let themes: Vec<(String, String, &'static str, &'static str, bool)> = sheet
         .themes
         .iter()
         .map(|th| {
-            let state = match th.mastery {
-                Mastery::Acquired => c.mastery[0],
-                Mastery::Fragile => c.mastery[1],
-                Mastery::ToRelearn => c.mastery[2],
-                Mastery::NotAssessed => "",
+            let (state, class) = match th.mastery {
+                Mastery::Acquired => (c.mastery[0], "ok"),
+                Mastery::Fragile => (c.mastery[1], "part"),
+                Mastery::ToRelearn => (c.mastery[2], "ko"),
+                Mastery::NotAssessed => ("", ""),
             };
-            (th.title.clone(), pct(f64::from(th.rate)), state, th.too_few)
+            (
+                th.title.clone(),
+                pct(f64::from(th.rate)),
+                state,
+                class,
+                th.too_few,
+            )
         })
         .collect();
     let mistakes_title = fill(c.sheet_mistakes, &[("n", sheet.mistakes.len().to_string())]);
@@ -825,6 +1499,7 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
             let tokens = preview::tokens(q);
             let mut texts = preview::student_texts(q);
             texts.extend(q.options.iter().map(|o| o.explanation.as_str()));
+            texts.push(q.rule.as_str());
             let formulas = preview::formulas(&texts);
             let mut code_index = 0;
             let body: Vec<Element> = q
@@ -843,12 +1518,39 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                     Block::Media(_) => None,
                 })
                 .collect();
-            let chosen: Vec<String> = m
+            // Each ticked option, the wrong ones marked; each right one left unticked, marked
+            // forgotten: the student sees at once what was too much and what was missing.
+            let mut chosen: Vec<(String, &'static str, &'static str)> = m
                 .chosen
                 .iter()
                 .filter_map(|id| q.option(id))
-                .map(|o| markdown::inline(&o.text, &formulas))
+                .map(|o| {
+                    let wrong = !o.is_correct && !m.accepted.contains(&o.id);
+                    (
+                        markdown::inline(&o.text, &formulas),
+                        if wrong { c.sheet_extra } else { "" },
+                        if wrong {
+                            "chosen-answer extra"
+                        } else {
+                            "chosen-answer"
+                        },
+                    )
+                })
                 .collect();
+            if !m.chosen.is_empty() && q.is_multiple() {
+                chosen.extend(
+                    q.options
+                        .iter()
+                        .filter(|o| o.is_correct && !m.chosen.contains(&o.id))
+                        .map(|o| {
+                            (
+                                markdown::inline(&o.text, &formulas),
+                                c.sheet_missing,
+                                "chosen-answer missing",
+                            )
+                        }),
+                );
+            }
             let right: Vec<(String, String)> = q
                 .options
                 .iter()
@@ -860,15 +1562,29 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                     )
                 })
                 .collect();
-            let rule = q.rule.clone();
+            let also: Vec<String> = m
+                .accepted
+                .iter()
+                .filter_map(|id| q.option(id))
+                .map(|o| markdown::inline(&o.text, &formulas))
+                .collect();
+            let rule = markdown::inline(&q.rule, &formulas);
+            let has_rule = !q.rule.trim().is_empty();
             let review = m.revise.clone();
             let doubt = m.key_in_doubt;
+            let number = m.number;
             rsx! {
                 article { class: "mistake",
+                    p { class: "mistake-number", strong { "Q{number}" } }
                     for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
                     p { strong { "{c.sheet_yours}" } " "
                         if chosen.is_empty() { em { "{c.sheet_blank}" } }
-                        for (k, html) in chosen.into_iter().enumerate() { span { key: "{k}", class: "chosen-answer", dangerous_inner_html: "{html}" } }
+                        for (k, (html, mark, class)) in chosen.into_iter().enumerate() {
+                            span { key: "{k}", class: "{class}",
+                                span { dangerous_inner_html: "{html}" }
+                                if !mark.is_empty() { " " em { "({mark})" } }
+                            }
+                        }
                     }
                     if doubt { p { class: "notice warn", "{c.sheet_key_in_doubt}" } } else {
                     div { strong { "{c.sheet_right}" }
@@ -878,7 +1594,12 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                             }
                         } }
                     }
-                    if !rule.is_empty() { p { class: "rule", strong { "{c.sheet_remember}" } " {rule}" } }
+                    if !also.is_empty() {
+                        p { strong { "{c.sheet_also}" } " "
+                            for (k, html) in also.into_iter().enumerate() { span { key: "{k}", class: "chosen-answer", dangerous_inner_html: "{html}" } }
+                        }
+                    }
+                    if has_rule { p { class: "rule", strong { "{c.sheet_remember}" } " " span { dangerous_inner_html: "{rule}" } } }
                     }
                     if !review.is_empty() { p { class: "muted", em { "{c.sheet_revise} {review}" } } }
                 }
@@ -892,11 +1613,11 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
             h2 { "{c.sheet_where}" }
             table { class: "marks",
                 tbody {
-                    for (k, (title, rate, state, too_few)) in themes.into_iter().enumerate() {
+                    for (k, (title, rate, state, class, too_few)) in themes.into_iter().enumerate() {
                         tr { key: "{k}",
                             th { scope: "row", "{title}" }
                             td { class: "num", "{rate} %" }
-                            td { "{state}" if too_few { " {c.sheet_too_few}" } }
+                            td { if !state.is_empty() { span { class: "pill {class}", "{state}" } } if too_few { " {c.sheet_too_few}" } }
                         }
                     }
                 }
@@ -929,23 +1650,54 @@ fn download_text(name: &str, text: &str) {
     platform::download(name, &b64::encode(text.as_bytes()));
 }
 
+/// The texts of a revision sheet: in the paper's language, which the student reads.
+pub fn paper_texts(paper: &Paper) -> (&'static Texts, Lang) {
+    let lang = PaperLang::from_tag(&paper.lang);
+    (texts(lang), lang)
+}
+
+/// What the Correct space shows in place of the class's results.
+#[derive(Debug, Clone, PartialEq)]
+enum Page {
+    Results,
+    Sheet(String),
+    Timeline(String),
+    Question(String),
+}
+
 #[component]
 pub fn CorrectSpace(
     correction: Signal<Correction>,
     identity: Signal<Option<Rc<Identity>>>,
     done: Signal<Option<Rc<Done>>>,
+    studio: Signal<Studio>,
     lang: Lang,
     t: &'static Texts,
 ) -> Element {
     let c = t.correction;
-    let mut sheet_for = use_signal(|| None::<String>);
-    let mut timeline_for = use_signal(|| None::<String>);
+    let mut page = use_signal(|| Page::Results);
+    let mut marks_sort = use_signal(Sort::default);
+    let mut questions_sort = use_signal(Sort::default);
+    let mut message = use_signal(|| None::<String>);
+    let mut print_all = use_signal(|| false);
     // The last paper published: from this session, otherwise kept by the browser.
     // Shared, not copied at every render: a package with media weighs megabytes.
     let mut kept = use_signal(|| None::<Rc<KeptPaper>>);
 
-    // Opens on the last published paper unless another one is already in.
+    // The session kept in the browser comes back first, then the last published paper unless
+    // another one is already in.
     use_future(move || async move {
+        if !correction.peek().restored && !correction.peek().sample {
+            let saved = platform::kept_correction().await;
+            let id = identity.peek().clone();
+            let mut state = correction.write();
+            if !state.sample && !state.restored {
+                match saved {
+                    Some(text) => state.restore(&text, id.as_deref()),
+                    None => state.restored = true,
+                }
+            }
+        }
         let session = done.peek().as_ref().map(|last| KeptPaper {
             file_name: last.file_name.clone(),
             title: last.sheet.title.clone(),
@@ -964,6 +1716,17 @@ pub fn CorrectSpace(
         }
     });
 
+    // Every change is kept in the browser, once the kept session is back; never the sample's.
+    use_effect(move || {
+        let state = correction.read();
+        if state.restored && !state.sample {
+            let text = state.session();
+            spawn(async move {
+                platform::keep_correction(text).await;
+            });
+        }
+    });
+
     // Files that arrived before the identity open as soon as it is unlocked.
     use_effect(move || {
         if let Some(id) = identity()
@@ -977,6 +1740,7 @@ pub fn CorrectSpace(
     let report = state.report();
     let paper = state.package.as_ref().map(|p| p.key.clone());
     let package_bytes = state.package.as_ref().map(|p| Rc::clone(&p.bytes));
+    let package_file = state.package.as_ref().map(|p| p.file_name.clone());
     let refused: Vec<(String, &'static str)> = state
         .refused
         .iter()
@@ -984,6 +1748,20 @@ pub fn CorrectSpace(
         .collect();
     let waiting = state.pending();
     let copies = state.copies.len();
+    let sample = state.sample;
+    // Each version set aside, said against the one the analysis uses.
+    let used = package_file.clone().unwrap_or_default();
+    let others: Vec<([u8; 16], String)> = state
+        .others
+        .iter()
+        .map(|p| {
+            let line = fill(
+                c.other_version,
+                &[("file", p.file_name.clone()), ("used", used.clone())],
+            );
+            (p.paper_id, line)
+        })
+        .collect();
     // The title shows as soon as the kept paper is in, even while it waits for the identity.
     let kept_now = kept.read().clone();
     let title = paper.as_ref().map(|p| p.title.clone()).or_else(|| {
@@ -992,31 +1770,95 @@ pub fn CorrectSpace(
             .filter(|_| state.package_pending())
             .map(|k| k.title.clone())
     });
-    let package_line = title.map(|title| fill(c.package_ready, &[("title", title)]));
+    let file = package_file
+        .clone()
+        .or_else(|| kept_now.as_ref().map(|k| k.file_name.clone()))
+        .unwrap_or_default();
+    let package_line =
+        title.map(|title| fill(c.package_ready, &[("title", title), ("file", file)]));
     // Another paper is in, or none: the last published one is a click away.
-    let offer_kept = kept_now.filter(|k| !state.holds(k) && !state.package_pending());
-    let sheet = match (&report, sheet_for()) {
-        (Some(report), Some(copy_id)) => state.sheet(report, &copy_id),
+    let offer_kept = kept_now.filter(|k| !state.knows(k) && !state.package_pending());
+    let counted = report.as_ref().map_or(0, |r| r.students.len());
+    let left_out = report.as_ref().map_or(0, Report::left_out);
+    let copies_line = if left_out > 0 {
+        fill(
+            c.copies_split,
+            &[
+                ("n", copies.to_string()),
+                ("kept", counted.to_string()),
+                ("out", left_out.to_string()),
+            ],
+        )
+    } else {
+        fill(c.copies_in, &[("n", copies.to_string())])
+    };
+    let before: Vec<(String, f64)> = state
+        .adjustments
+        .iter()
+        .filter_map(|a| Some((a.question.clone(), state.mean_without(&a.question)?)))
+        .collect();
+    let current = page();
+    let sheet = match (&report, &current) {
+        (Some(report), Page::Sheet(copy_id)) => state.sheet(report, copy_id),
         _ => None,
     };
-    let timeline = match (&report, timeline_for()) {
-        (Some(report), Some(copy_id)) => state.timeline(report, &copy_id),
+    let timeline = match (&report, &current) {
+        (Some(report), Page::Timeline(copy_id)) => state.timeline(report, copy_id),
         _ => None,
+    };
+    let all_sheets = match (&report, print_all()) {
+        (Some(report), true) => state.sheets(report),
+        _ => Vec::new(),
     };
     let labels = if lang == Lang::Fr { &csv::FR } else { &csv::EN };
     drop(state);
 
     let mut add = move |name: String, bytes: Vec<u8>| {
         // New copies change the class: back to its analysis, not to one copy's page.
-        sheet_for.set(None);
-        timeline_for.set(None);
+        page.set(Page::Results);
         let id = identity.read().clone();
         correction.write().add_file(&name, bytes, id.as_deref());
     };
+    let mut downloaded = move |name: &str, text: String| {
+        download_text(name, &text);
+        message.set(Some(fill(c.downloaded, &[("name", name.to_string())])));
+    };
+    let on_action = EventHandler::new(move |action: ReportAction| match action {
+        ReportAction::Sheet(copy_id) => page.set(Page::Sheet(copy_id)),
+        ReportAction::Timeline(copy_id) => page.set(Page::Timeline(copy_id)),
+        ReportAction::Question(id) => page.set(Page::Question(id)),
+        ReportAction::Edit(id) => {
+            let mut s = studio.write();
+            if s.project.paper.question(&id).is_some() {
+                s.select(&id);
+            }
+            s.space = Space::Write;
+        }
+        ReportAction::Decide(adjustment) => correction.write().decide(adjustment),
+        ReportAction::Undo(question) => correction.write().undo(&question),
+        ReportAction::SortMarks(column) => marks_sort.set(marks_sort().toggle(column)),
+        ReportAction::SortQuestions(column) => questions_sort.set(questions_sort().toggle(column)),
+        ReportAction::PrintSheets => {
+            print_all.set(true);
+            spawn(async move {
+                platform::next_frame().await;
+                platform::print_sheet("all-sheets");
+                // The copy for the printer is taken: the hidden sheets need not stay rendered.
+                platform::next_frame().await;
+                print_all.set(false);
+            });
+        }
+    });
+    let back = rsx! {
+        div { class: "actions back-bar",
+            IconButton { class: "primary", icon: Icon::ArrowLeft, label: c.back, tip: c.tip_back, shown: true, onclick: move |_| page.set(Page::Results) }
+        }
+    };
+    let sheet_texts = paper.as_ref().map_or((t, lang), paper_texts);
 
     rsx! {
-        div { class: "correct",
-            IdentityCard { identity, t }
+        div { class: "correct-space",
+            if !sample { IdentityCard { identity, t } }
             section { class: "card",
                 p { "{c.intro}" }
                 div { class: "actions",
@@ -1047,53 +1889,78 @@ pub fn CorrectSpace(
                             },
                         }
                     }
-                    button { onclick: move |_| {
-                        let mut fresh = Correction::default();
-                        if let Some(last) = kept.peek().as_ref() {
-                            let id = identity.peek().clone();
-                            fresh.take_kept(last, id.as_deref());
-                        }
-                        correction.set(fresh);
-                        sheet_for.set(None);
-                        timeline_for.set(None);
-                    }, "{c.clear}" }
                 }
                 p { class: "muted", "{c.drop_hint}" }
                 if let Some(line) = package_line { p { strong { "{line}" } } }
+                // The end code to give the candidates, found from the package (Publish batch).
                 if let Some(package) = package_bytes { crate::sheets::PackageCodes { package, identity, t } }
-                p { "{fill(c.copies_in, &[(\"n\", copies.to_string())])}" }
+                for (k, (paper_id, line)) in others.into_iter().enumerate() {
+                    div { key: "{k}", class: "notice warn",
+                        p { Glyph { icon: Icon::Info } " {line}" }
+                        p { class: "small-text", "{c.other_version_rule}" }
+                        button { class: "small", onclick: move |_| correction.write().drop_other(paper_id), "{c.drop_other}" }
+                    }
+                }
+                p { "{copies_line}" }
+                if counted == 0 && copies > 0 && paper.is_some() {
+                    p { class: "notice warn", "{fill(c.no_match, &[(\"n\", copies.to_string())])}" }
+                }
                 if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
                 if !refused.is_empty() {
-                    h3 { "{c.refused}" }
-                    ul { for (k, (name, why)) in refused.into_iter().enumerate() { li { key: "{k}", span { class: "mono", "{name}" } " ({why})" } } }
+                    h3 { Glyph { icon: Icon::Warning } " {c.refused}" }
+                    ul { class: "refused", for (k, (name, why)) in refused.into_iter().enumerate() { li { key: "{k}", span { class: "mono", "{name}" } " ({why})" } } }
+                }
+                if !sample {
+                    p { class: "muted small-text", Glyph { icon: Icon::Lock } " {c.kept_note}" }
+                }
+                if copies > 0 || waiting > 0 {
+                    div { class: "actions danger-zone",
+                        IconButton { class: "danger", icon: Icon::Trash, label: c.clear, shown: true,
+                            onclick: move |_| async move {
+                                let n = correction.peek().copies.len();
+                                if platform::confirm(&fill(c.confirm_clear, &[("n", n.to_string())])).await {
+                                    correction.write().clear_copies();
+                                    page.set(Page::Results);
+                                }
+                            },
+                        }
+                    }
                 }
             }
             if let Some(sheet) = sheet {
+                {back}
                 div { class: "actions",
-                    IconButton { class: "primary", icon: Icon::Print, label: c.print, tip: c.print_student_sheet, onclick: move |_| platform::print() }
-                    IconButton { icon: Icon::Close, label: c.close_sheet, onclick: move |_| sheet_for.set(None) }
+                    IconButton { icon: Icon::Print, label: c.print, tip: c.print_student_sheet, shown: true, onclick: move |_| platform::print() }
                 }
-                {sheet_view(&sheet, t, lang)}
+                {sheet_view(&sheet, sheet_texts.0, sheet_texts.1)}
             } else if let (Some((name, timeline)), Some(paper)) = (timeline, paper.as_ref()) {
+                {back}
                 div { class: "actions",
-                    IconButton { class: "primary", icon: Icon::Print, label: c.print, tip: c.print_student_sheet, onclick: move |_| platform::print() }
-                    IconButton { icon: Icon::Close, label: c.close_sheet, onclick: move |_| timeline_for.set(None) }
+                    IconButton { icon: Icon::Print, label: c.print, shown: true, onclick: move |_| platform::print() }
                 }
                 {timeline_view(&name, &timeline, paper, t, lang)}
+            } else if let (Some(report), Some(paper), Page::Question(id)) = (report.as_ref(), paper.as_ref(), &current) {
+                {back}
+                {question_view(report, paper, id, &before, t, lang, on_action)}
             } else if let (Some(report), Some(paper)) = (report, paper) {
-                div { class: "actions",
-                    IconMenu { icon: Icon::Download, label: c.export, tip: c.tip_export,
-                        button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| download_text("notes.csv", &csv::notes(&p, &r, labels)) }, "{c.export_notes}" }
-                        button { onclick: { let r = report.clone(); move |_| download_text("themes.csv", &csv::themes(&r, labels)) }, "{c.export_themes}" }
-                        button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| download_text("questions.csv", &csv::questions(&p, &r, labels)) }, "{c.export_questions}" }
+                if !report.students.is_empty() {
+                    div { class: "actions export-bar",
+                        IconMenu { icon: Icon::Download, label: c.export, tip: c.tip_export, shown: true,
+                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded("notes.csv", csv::notes(&p, &r, labels)) }, "{c.export_notes}" }
+                            button { onclick: { let r = report.clone(); move |_| downloaded("themes.csv", csv::themes(&r, labels)) }, "{c.export_themes}" }
+                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded("questions.csv", csv::questions(&p, &r, labels)) }, "{c.export_questions}" }
+                        }
+                        if let Some(line) = message() { span { role: "status", class: "muted", "{line}" } }
+                    }
+                    {report_view(&report, &paper, &ViewState { marks: marks_sort(), questions: questions_sort(), before: before.clone() }, t, lang, on_action)}
+                    if !all_sheets.is_empty() {
+                        div { class: "screen-hidden all-sheets", "data-sheet": "all-sheets",
+                            for (k, sheet) in all_sheets.iter().enumerate() {
+                                div { key: "{k}", class: "sheet-page", {sheet_view(sheet, sheet_texts.0, sheet_texts.1)} }
+                            }
+                        }
                     }
                 }
-                {report_view(&report, &paper, t, lang, EventHandler::new(move |action: ReportAction| match action {
-                    ReportAction::Sheet(copy_id) => sheet_for.set(Some(copy_id)),
-                    ReportAction::Timeline(copy_id) => timeline_for.set(Some(copy_id)),
-                    ReportAction::Decide(adjustment) => correction.write().decide(adjustment),
-                    ReportAction::Undo(question) => correction.write().undo(&question),
-                }))}
             }
         }
     }

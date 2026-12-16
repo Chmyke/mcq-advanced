@@ -257,7 +257,7 @@ pub fn App() -> Element {
                         Space::Write => write_space(studio, t, recording, notice, phone, preview_dark, class.read().as_ref()),
                         Space::Settings => settings_space(studio, t),
                         Space::Publish => rsx! { PublishSpace { studio, identity, done, publishing, t } },
-                        Space::Correct => rsx! { CorrectSpace { correction, identity, done, lang: lang(), t } },
+                        Space::Correct => rsx! { CorrectSpace { correction, identity, done, studio, lang: lang(), t } },
                     }
                 }
             }
