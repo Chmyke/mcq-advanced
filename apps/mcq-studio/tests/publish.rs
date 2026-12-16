@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 use mcq_edit::Project;
 use mcq_publish::{Published, RoomSheet, TeacherSheet};
 use mcq_studio::publish::{self, Choices, Done, Publishing, Stale};
-use mcq_studio::state::{Space, Studio};
+use mcq_studio::state::{Part, Space, Studio};
 use mcq_studio::texts::{EN, FR, Texts};
 use mcq_studio::{actions, sheets};
 
@@ -125,7 +125,7 @@ fn without_a_key_publish_says_why_it_waits() {
 }
 
 fn meta_option(s: &mut Studio) {
-    s.edit_question("fruit-banana-colour", |q| {
+    s.edit_question("fruit-banana-colour", Part::Statement, |q| {
         q.options[2].text = "None of the above".into();
     });
 }

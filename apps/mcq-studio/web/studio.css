@@ -16,6 +16,8 @@
 /* The banner of the last gesture, with its way back. */
 .status-line .announce { display: inline-flex; align-items: center; gap: .6rem; }
 .status-line .announce button.link { font-weight: 600; }
+.status-line .announce.loss { background: var(--warn-bg); color: var(--text); border-radius: 6px; padding: .1rem .5rem; }
+.status-line .announce.loss > .glyph { color: var(--warn); }
 /* The sticky parts start under the bar, whatever its height (measured by the page script). */
 html { scroll-padding-top: calc(var(--studio-bar, 4.2rem) + .5rem); }
 

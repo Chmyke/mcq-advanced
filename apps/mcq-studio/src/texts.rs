@@ -30,6 +30,11 @@ pub struct Texts {
     pub tip_help: &'static str,
     pub help_tutorial: &'static str,
     pub help_guide: &'static str,
+    /// Help menu: the keys of the Studio, told in the status line.
+    pub help_shortcuts: &'static str,
+    pub shortcuts: &'static str,
+    /// Help menu: how the mark is worked out, in the students' sentences.
+    pub help_scoring: &'static str,
     /// Importing over a paper that has questions: `{mine}` and `{theirs}` count them.
     pub import_choice: &'static str,
     /// The same question when the questions come from pasted text.
@@ -128,6 +133,15 @@ pub struct Texts {
     /// Each gesture of the history, in the order of `state::Gesture`; `{n}` is a question's
     /// number, `{letter}` an answer's, `{title}` a theme's name.
     pub gestures: [&'static str; 15],
+    /// A change of type and its answers, in the order of `state::Answers`: `{n}` the question,
+    /// `{c}` how many answers.
+    pub kind_changes: [&'static str; 4],
+    /// What a typing run changed, in the order of `state::Part`; `{letter}` an answer's.
+    pub parts: [&'static str; 13],
+    /// After a part of a question: `{n}` its number.
+    pub of_question: &'static str,
+    /// A removed question given back: `{n}` its number.
+    pub question_restored: &'static str,
 
     pub questions: &'static str,
     pub add_question: &'static str,
@@ -522,37 +536,94 @@ impl Texts {
         })
     }
 
-    /// The banner's sentence for a gesture done, or just undone.
+    /// The banner's sentence for a gesture done, or just undone: "Undone: typing in
+    /// explanation B, question 6."
     pub fn announce(&self, announce: &crate::state::Announce) -> String {
         use crate::state::Gesture;
-        let (k, values): (usize, Vec<(&str, String)>) = match &announce.gesture {
-            Gesture::Typing => (0, vec![]),
+        match &announce.gesture {
+            // Taken back from the banner: told as an undo; undone in turn, as done again.
+            Gesture::TakenBack(inner) => self.announce(&crate::state::Announce {
+                gesture: (**inner).clone(),
+                undone: !announce.undone,
+                step: announce.step,
+            }),
+            Gesture::QuestionRemoved(n) if announce.undone => {
+                fill(self.question_restored, &[("n", n.to_string())])
+            }
+            gesture => {
+                let sentence = self.gesture_sentence(gesture);
+                if !announce.undone {
+                    return sentence;
+                }
+                // "Undone: question 4 deleted.": the sentence goes on after the colon.
+                let mut chars = sentence.chars();
+                let rest: String = chars
+                    .next()
+                    .map(|first| first.to_lowercase().chain(chars).collect())
+                    .unwrap_or_default();
+                format!("{} {rest}", self.undone)
+            }
+        }
+    }
+
+    fn gesture_sentence(&self, gesture: &crate::state::Gesture) -> String {
+        use crate::state::{Answers, Gesture, Part};
+        let (k, values): (usize, Vec<(&str, String)>) = match gesture {
+            Gesture::Typing(n, part) => {
+                let (index, letter) = match part {
+                    Part::Statement => (0, ' '),
+                    Part::Answer(l) => (1, *l),
+                    Part::Explanation(l) => (2, *l),
+                    Part::Rule => (3, ' '),
+                    Part::Revise => (4, ' '),
+                    Part::Level => (5, ' '),
+                    Part::Time => (6, ' '),
+                    Part::Code => (7, ' '),
+                    Part::Caption => (8, ' '),
+                    Part::Ticks => (9, ' '),
+                    Part::Id => (10, ' '),
+                    Part::Settings => (11, ' '),
+                    Part::ThemeName => (12, ' '),
+                };
+                let mut text = fill(self.parts[index], &[("letter", letter.to_string())]);
+                if *n > 0 {
+                    text.push_str(&fill(self.of_question, &[("n", n.to_string())]));
+                }
+                text.push('.');
+                let mut chars = text.chars();
+                return chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default();
+            }
+            Gesture::KindChanged(n, answers) => {
+                let (index, c) = match answers {
+                    Answers::Kept => (0, 0),
+                    Answers::SetAside(c) => (1, *c),
+                    Answers::Unticked => (2, 0),
+                    Answers::Restored(c) => (3, *c),
+                };
+                return fill(
+                    self.kind_changes[index],
+                    &[("n", n.to_string()), ("c", c.to_string())],
+                );
+            }
+            Gesture::TakenBack(inner) => return self.gesture_sentence(inner),
             Gesture::QuestionAdded => (1, vec![]),
             Gesture::QuestionRemoved(n) => (2, vec![("n", n.to_string())]),
             Gesture::QuestionDuplicated => (3, vec![]),
             Gesture::QuestionMoved => (4, vec![]),
-            Gesture::KindChanged(n, _) => (5, vec![("n", n.to_string())]),
             Gesture::AnswerAdded => (6, vec![]),
-            Gesture::AnswerRemoved(letter) => (7, vec![("letter", letter.to_string())]),
+            Gesture::AnswerRemoved(_, letter) => (7, vec![("letter", letter.to_string())]),
             Gesture::AnswerMoved => (8, vec![]),
             Gesture::BlockAdded => (9, vec![]),
-            Gesture::BlockRemoved => (10, vec![]),
+            Gesture::BlockRemoved(_) => (10, vec![]),
             Gesture::BlockMoved => (11, vec![]),
             Gesture::ThemeAdded => (12, vec![]),
             Gesture::ThemeRemoved(title) => (13, vec![("title", title.clone())]),
             Gesture::ThemeMoved => (14, vec![]),
         };
-        let sentence = fill(self.gestures[k], &values);
-        if !announce.undone {
-            return sentence;
-        }
-        // "Undone: question 4 deleted.": the sentence goes on after the colon.
-        let mut chars = sentence.chars();
-        let rest: String = chars
-            .next()
-            .map(|first| first.to_lowercase().chain(chars).collect())
-            .unwrap_or_default();
-        format!("{} {rest}", self.undone)
+        fill(self.gestures[k], &values)
     }
 
     /// The sentence that sums up a repeated advice for the whole paper.
@@ -619,6 +690,9 @@ pub static EN: Texts = Texts {
     tip_help: "Help: getting started, writing guide, AI prompt",
     help_tutorial: "Getting started (website)",
     help_guide: "Writing a good quiz (website)",
+    help_shortcuts: "Keyboard shortcuts",
+    shortcuts: "Ctrl+Z: undo the last gesture, named in this bar (outside a text field; inside one, it undoes your typing). Ctrl+Y: redo it. Changing a question to true or false sets its answers aside: choose its earlier type again to get them back.",
+    help_scoring: "How the mark is worked out",
     import_choice: "Your paper has {mine} {mine:question|questions}; the file brings {theirs}. Add them after yours, or replace your paper?",
     import_choice_pasted: "Your paper has {mine} {mine:question|questions}; the pasted text brings {theirs}. Add them after yours, or replace your paper?",
     import_add: "Add to my paper",
@@ -735,6 +809,29 @@ pub static EN: Texts = Texts {
         "Theme “{title}” deleted.",
         "Theme moved.",
     ],
+    kind_changes: [
+        "Type of question {n} changed.",
+        "Question {n} is now true or false: its {c} written {c:answer is|answers are} set aside. Choose its earlier type again to get {c:it|them} back.",
+        "Question {n} now has one answer: the other right answers were unticked.",
+        "Question {n}: its {c} written {c:answer is|answers are} back.",
+    ],
+    parts: [
+        "typing in the statement",
+        "typing in answer {letter}",
+        "typing in explanation {letter}",
+        "typing in the rule to remember",
+        "typing in “where to revise”",
+        "level chosen",
+        "time typed",
+        "typing in the code",
+        "typing in the caption",
+        "right answers ticked",
+        "question id changed",
+        "settings changed",
+        "theme renamed",
+    ],
+    of_question: ", question {n}",
+    question_restored: "Question {n} restored.",
 
     questions: "Questions",
     add_question: "Question",
@@ -1023,6 +1120,9 @@ pub static FR: Texts = Texts {
     tip_help: "Aide : prise en main, guide d'écriture, prompt pour l'IA",
     help_tutorial: "Prise en main (site)",
     help_guide: "Écrire un bon QCM (site)",
+    help_shortcuts: "Raccourcis clavier",
+    shortcuts: "Ctrl+Z\u{a0}: annuler le dernier geste, nommé dans cette barre (hors d'un champ de texte\u{a0}; dans un champ, il annule votre frappe). Ctrl+Y\u{a0}: le rétablir. Passer une question en Vrai ou faux met ses réponses de côté\u{a0}: rechoisissez son type précédent pour les retrouver.",
+    help_scoring: "Comment la note est calculée",
     import_choice: "Votre sujet compte {mine} {mine:question|question|questions} ; le fichier en apporte {theirs}. Les ajouter après les vôtres, ou remplacer votre sujet ?",
     import_choice_pasted: "Votre sujet compte {mine} {mine:question|question|questions} ; le texte collé en apporte {theirs}. Les ajouter après les vôtres, ou remplacer votre sujet ?",
     import_add: "Ajouter à mon sujet",
@@ -1139,6 +1239,29 @@ pub static FR: Texts = Texts {
         "Thème « {title} » supprimé.",
         "Thème déplacé.",
     ],
+    kind_changes: [
+        "Type de la question {n} changé.",
+        "Question {n} passée en Vrai ou faux\u{a0}: {c:sa réponse rédigée est mise|ses {c} réponses rédigées sont mises} de côté. Rechoisissez son type précédent pour {c:la|les} retrouver.",
+        "Question {n} passée à une seule réponse\u{a0}: les autres bonnes réponses ont été décochées.",
+        "Question {n}\u{a0}: {c:sa réponse rédigée est revenue|ses {c} réponses rédigées sont revenues}.",
+    ],
+    parts: [
+        "saisie de l'énoncé",
+        "saisie de la réponse {letter}",
+        "saisie de l'explication {letter}",
+        "saisie de la règle à retenir",
+        "saisie de « où réviser »",
+        "choix du niveau",
+        "saisie du temps",
+        "saisie du code",
+        "saisie de la légende",
+        "choix des bonnes réponses",
+        "changement d'identifiant",
+        "modification des réglages",
+        "changement de nom du thème",
+    ],
+    of_question: ", question {n}",
+    question_restored: "Question {n} rétablie.",
 
     questions: "Questions",
     add_question: "Question",

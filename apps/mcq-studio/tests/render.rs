@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use dioxus::prelude::*;
 use mcq_edit::Project;
 use mcq_publish::{Published, RoomSheet};
-use mcq_studio::state::{Space, Studio};
+use mcq_studio::state::{Part, Space, Studio};
 use mcq_studio::texts::{EN, FR};
 use mcq_studio::{editor, publish, settings, sheets};
 
@@ -134,7 +134,7 @@ fn a_multiple_answer_question_edits_with_checkboxes_and_previews_as_students_see
 #[test]
 fn the_validator_speaks_next_to_the_question() {
     let html = render(|s| {
-        s.edit_question("fruit-banana-colour", |q| {
+        s.edit_question("fruit-banana-colour", Part::Statement, |q| {
             for option in &mut q.options {
                 option.is_correct = false;
             }
@@ -264,7 +264,7 @@ fn the_formula_button_adds_a_formula_the_preview_shows_at_once() {
 fn a_formula_that_does_not_convert_is_explained_and_shown_as_source() {
     let html = render(|s| {
         s.select("fruit-banana-colour");
-        s.edit_question("fruit-banana-colour", |q| {
+        s.edit_question("fruit-banana-colour", Part::Statement, |q| {
             q.body
                 .push(mcq_model::Block::Text(r"Is $\frac{1}{$ right?".into()));
         });
@@ -301,7 +301,7 @@ fn the_studio_markup_is_handed_to_the_layout_check() {
     let app = dioxus_ssr::render(&dom);
     assert!(app.contains("class=\"studio-bar\""), "{app}");
     let write = render(|s| {
-        s.edit_question("fruit-banana-colour", |q| {
+        s.edit_question("fruit-banana-colour", Part::Statement, |q| {
             q.body = vec![mcq_model::Block::Text(
                 "Which colour does a ripe banana show once it has been left for a whole week \
                  in a warm kitchen, next to the apples?"

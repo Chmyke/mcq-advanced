@@ -6,7 +6,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use mcq_crypto::Identity;
 use mcq_edit::{Project, qcmz};
-use mcq_player::icon::{Icon, IconButton, IconFile, IconMenu};
+use mcq_player::icon::{Glyph, Icon, IconButton, IconFile, IconMenu};
 use mcq_player::{b64, render};
 
 use crate::actions;
@@ -213,12 +213,14 @@ pub fn App() -> Element {
     let theme = if dark() { "dark" } else { "light" };
     let space = studio.read().space;
     let title = studio.read().project.paper.title.clone();
-    // Only what takes something away is announced with its way back; Ctrl+Z undoes the rest.
+    // What takes something away is announced with its way back, and stays told through later
+    // steps; Ctrl+Z undoes the rest, and the banner names what it undid.
     let announced = studio
         .read()
         .announce
         .clone()
-        .filter(|a| a.undone || a.gesture.is_destructive());
+        .filter(|a| a.undone || a.gesture.is_announced());
+    let can_redo = studio.read().can_redo();
     let tabs = [
         (Space::Write, Icon::Pen, t.space_write, t.tip_space_write),
         (
@@ -301,6 +303,8 @@ pub fn App() -> Element {
                         IconMenu { icon: Icon::Help, label: t.help, tip: t.tip_help, shown: true,
                             a { href: crate::editor::tutorial_link(t.lang), target: "_blank", rel: "noopener", "{t.help_tutorial}" }
                             a { href: crate::editor::guide_link(t.lang), target: "_blank", rel: "noopener", "{t.help_guide}" }
+                            button { onclick: move |_| notice.set(Some(t.shortcuts.to_string())), "{t.help_shortcuts}" }
+                            button { onclick: move |_| notice.set(Some(crate::settings::scoring_sentence(&studio.read().project.paper, t))), "{t.help_scoring}" }
                             button { onclick: move |_| async move { crate::welcome::copy_ai_prompt(notice, t).await }, "{t.copy_prompt}" }
                             button { onclick: move |_| async move { demo::open(studio, correction, notice, tour, t, lang()).await }, "{t.welcome_demo}" }
                         }
@@ -317,12 +321,15 @@ pub fn App() -> Element {
                         }
                     }
                     if let Some(announce) = announced {
-                        span { class: "announce", role: "status",
+                        span { class: if announce.gesture.is_destructive() && !announce.undone { "announce loss" } else { "announce" }, role: "status",
+                            if announce.gesture.is_destructive() && !announce.undone { Glyph { icon: Icon::Warning } }
                             span { "{t.announce(&announce)}" }
                             if announce.undone {
-                                button { class: "link", title: t.tip_redo, onclick: move |_| { studio.write().redo(); }, "{t.redo}" }
+                                if can_redo {
+                                    button { class: "link", title: t.tip_redo, onclick: move |_| { studio.write().redo(); }, "{t.redo}" }
+                                }
                             } else {
-                                button { class: "link", title: t.tip_undo, onclick: move |_| { studio.write().undo(); }, "{t.undo}" }
+                                button { class: "link", title: t.tip_undo, onclick: move |_| { studio.write().take_back(); }, "{t.undo}" }
                             }
                             IconButton { class: "link", icon: Icon::Close, label: t.close, onclick: move |_| studio.write().dismiss_announce() }
                         }

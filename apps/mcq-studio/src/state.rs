@@ -41,27 +41,60 @@ pub enum Space {
     Correct,
 }
 
+/// The part of a question, or of the paper, a typing run changes: the undo names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Statement,
+    Answer(char),
+    Explanation(char),
+    Rule,
+    Revise,
+    Level,
+    Time,
+    Code,
+    Caption,
+    Ticks,
+    Id,
+    Settings,
+    ThemeName,
+}
+
+/// What a change of type did to the written answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answers {
+    /// Nothing written was touched.
+    Kept,
+    /// True or false took the place of this many written answers, set aside for the way back.
+    SetAside(usize),
+    /// One answer only: right answers beyond the first were unticked.
+    Unticked,
+    /// Back to the earlier type: this many answers set aside came back.
+    Restored(usize),
+}
+
 /// A step of the history, named as the banner tells it. Numbers are the question's place in
-/// the paper, from 1, as the editor shows it.
+/// the paper, from 1, as the editor shows it; 0 is no question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gesture {
-    /// Text typed or a setting changed, in a run: one step until another gesture.
-    Typing,
+    /// Text typed or a setting changed, in a run on one field: one step until another field.
+    Typing(usize, Part),
     QuestionAdded,
     QuestionRemoved(usize),
     QuestionDuplicated,
     QuestionMoved,
-    /// The kind of a question changed; `true` when written answers were replaced or unticked.
-    KindChanged(usize, bool),
+    /// The kind of a question changed, and what it did to the written answers.
+    KindChanged(usize, Answers),
     AnswerAdded,
-    AnswerRemoved(char),
+    AnswerRemoved(usize, char),
     AnswerMoved,
     BlockAdded,
-    BlockRemoved,
+    BlockRemoved(usize),
     BlockMoved,
     ThemeAdded,
     ThemeRemoved(String),
     ThemeMoved,
+    /// A gesture taken back from the banner after other steps: its own step.
+    TakenBack(Box<Gesture>),
 }
 
 impl Gesture {
@@ -70,19 +103,31 @@ impl Gesture {
         matches!(
             self,
             Gesture::QuestionRemoved(_)
-                | Gesture::KindChanged(_, true)
-                | Gesture::AnswerRemoved(_)
-                | Gesture::BlockRemoved
+                | Gesture::KindChanged(_, Answers::SetAside(_) | Answers::Unticked)
+                | Gesture::AnswerRemoved(..)
+                | Gesture::BlockRemoved(_)
                 | Gesture::ThemeRemoved(_)
         )
     }
+
+    /// Gestures the banner tells as they happen: what takes something away, and what gives
+    /// written answers back.
+    pub fn is_announced(&self) -> bool {
+        self.is_destructive()
+            || matches!(
+                self,
+                Gesture::KindChanged(_, Answers::Restored(_)) | Gesture::TakenBack(_)
+            )
+    }
 }
 
-/// What the banner says: the last gesture, done or just undone.
+/// What the banner says: a gesture done, or just undone, and the step it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announce {
     pub gesture: Gesture,
     pub undone: bool,
+    /// The step of the history, to take it back from the banner after other steps.
+    pub step: u64,
 }
 
 /// The state before a step: the paper, what the editor showed, and the media files the step
@@ -94,14 +139,19 @@ struct Snapshot {
     multiple: BTreeSet<String>,
     media: BTreeMap<String, Vec<u8>>,
     gesture: Gesture,
+    /// The question or theme the step is about, to take it back after other steps.
+    subject: Option<String>,
+    step: u64,
 }
 
 #[derive(Debug, Default)]
 struct History {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// The newest step is a typing run still going on.
-    typing: bool,
+    /// The newest step is a typing run still going on, on this question and part.
+    typing: Option<(Option<String>, Part)>,
+    /// Numbers the steps.
+    steps: u64,
 }
 
 /// A writable field of the question being edited, as the formula palette targets it.
@@ -171,9 +221,12 @@ pub struct Studio {
     pub drag: Option<Drag>,
     /// The theme whose name is being edited in the list.
     pub renaming_theme: Option<String>,
-    /// The last gesture, for the banner that offers to undo it; gone once typing resumes.
+    /// The gesture the banner tells, with its way back: it stays through later steps.
     pub announce: Option<Announce>,
     history: History,
+    /// Written answers a switch to true or false (or back) set aside, by question: the way back
+    /// to the earlier type gives them back, for as long as the Studio stays open.
+    aside: BTreeMap<String, Vec<mcq_model::AnswerOption>>,
 }
 
 /// A question dragged from the list towards another place.
@@ -202,6 +255,7 @@ impl Studio {
             renaming_theme: None,
             announce: None,
             history: History::default(),
+            aside: BTreeMap::new(),
         };
         studio.refresh_media_urls();
         studio.open_statement();
@@ -237,7 +291,7 @@ impl Studio {
     /// Adds an imported paper's questions after this one's and opens the first of them; this
     /// paper's settings stay. Returns how many questions came.
     pub fn append(&mut self, project: Project) -> usize {
-        self.record(Gesture::QuestionAdded);
+        self.record(Gesture::QuestionAdded, None);
         let added = self.project.append(project);
         if let Some(id) = added.first() {
             self.selected = Some(id.clone());
@@ -262,7 +316,7 @@ impl Studio {
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.to_string());
         // Typing in another question is another step.
-        self.history.typing = false;
+        self.history.typing = None;
         self.open_statement();
     }
 
@@ -283,18 +337,31 @@ impl Studio {
     // ---- History ----
 
     /// Keeps the state before a step. A typing run keeps one step for all its keystrokes.
-    fn record(&mut self, gesture: Gesture) {
-        let typing = gesture == Gesture::Typing;
-        self.announce = (!typing).then(|| Announce {
-            gesture: gesture.clone(),
-            undone: false,
-        });
-        let snapshot = self.snapshot(gesture);
+    /// The banner keeps telling a gesture it announced through later steps; an undo it told
+    /// goes at the next step, its redo gone with it.
+    fn record(&mut self, gesture: Gesture, subject: Option<&str>) {
+        self.history.steps += 1;
+        let step = self.history.steps;
+        if gesture.is_announced() {
+            self.announce = Some(Announce {
+                gesture: gesture.clone(),
+                undone: false,
+                step,
+            });
+        } else if self.announce.as_ref().is_some_and(|a| a.undone) {
+            self.announce = None;
+        }
+        self.history.typing = match &gesture {
+            Gesture::Typing(_, part) => Some((subject.map(str::to_string), *part)),
+            _ => None,
+        };
+        let mut snapshot = self.snapshot(gesture);
+        snapshot.subject = subject.map(str::to_string);
+        snapshot.step = step;
         self.history.undo.push(snapshot);
         if self.history.undo.len() > HISTORY_LIMIT {
             self.history.undo.remove(0);
         }
-        self.history.typing = typing;
     }
 
     fn snapshot(&self, gesture: Gesture) -> Snapshot {
@@ -304,21 +371,27 @@ impl Studio {
             multiple: self.multiple.clone(),
             media: BTreeMap::new(),
             gesture,
+            subject: None,
+            step: 0,
         }
     }
 
     /// After a step: a step that changed nothing leaves no trace; the media files no statement
     /// uses any more move into the step, to come back if it is undone.
     fn settle(&mut self) {
+        // The type shown counts: "several answers" chosen before a second tick is a step.
         if let Some(top) = self.history.undo.last()
             && top.paper == self.project.paper
             && top.selected == self.selected
+            && top.multiple == self.multiple
         {
             let top = self.history.undo.pop();
-            if top.is_some_and(|t| t.gesture != Gesture::Typing) {
+            if let Some(top) = top
+                && self.announce.as_ref().is_some_and(|a| a.step == top.step)
+            {
                 self.announce = None;
             }
-            self.history.typing = false;
+            self.history.typing = None;
             return;
         }
         // A new step: what was undone before it cannot be redone any more.
@@ -363,7 +436,9 @@ impl Studio {
         let Some(before) = self.history.undo.pop() else {
             return false;
         };
-        let now = self.snapshot(before.gesture.clone());
+        let mut now = self.snapshot(before.gesture.clone());
+        now.subject.clone_from(&before.subject);
+        now.step = before.step;
         self.history.redo.push(now);
         self.restore(before, false);
         true
@@ -374,9 +449,147 @@ impl Studio {
         let Some(after) = self.history.redo.pop() else {
             return false;
         };
-        let now = self.snapshot(after.gesture.clone());
+        let mut now = self.snapshot(after.gesture.clone());
+        now.subject.clone_from(&after.subject);
+        now.step = after.step;
         self.history.undo.push(now);
         self.restore(after, true);
+        true
+    }
+
+    /// The banner's way back: undoes its gesture when it is the last step; after other steps,
+    /// gives back only what it took away, as a step of its own, leaving the later work as it
+    /// is. False when nothing can be given back.
+    pub fn take_back(&mut self) -> bool {
+        let Some(announce) = self.announce.clone() else {
+            return false;
+        };
+        if announce.undone {
+            return false;
+        }
+        if self
+            .history
+            .undo
+            .last()
+            .is_some_and(|top| top.step == announce.step)
+        {
+            return self.undo();
+        }
+        let Some(before) = self
+            .history
+            .undo
+            .iter()
+            .find(|s| s.step == announce.step)
+            .cloned()
+        else {
+            return false;
+        };
+        let subject = before.subject.clone().unwrap_or_default();
+        let given_back = match &announce.gesture {
+            Gesture::QuestionRemoved(_) => self.give_back_question(&before, &subject),
+            Gesture::KindChanged(_, Answers::SetAside(_)) => {
+                let earlier = before.paper.question(&subject).map(|q| {
+                    if before.multiple.contains(&q.id) {
+                        Kind::Multiple
+                    } else {
+                        ops::kind(q)
+                    }
+                });
+                match earlier {
+                    Some(kind) if self.project.paper.question(&subject).is_some() => {
+                        self.set_kind(&subject, kind);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            Gesture::AnswerRemoved(..) | Gesture::BlockRemoved(_) => {
+                self.give_back_part(&before, &subject, &announce.gesture)
+            }
+            Gesture::ThemeRemoved(_) => self.give_back_theme(&before, &subject),
+            _ => false,
+        };
+        if given_back {
+            self.announce = Some(Announce {
+                gesture: announce.gesture,
+                undone: true,
+                step: self.history.steps,
+            });
+        } else {
+            self.announce = None;
+        }
+        given_back
+    }
+
+    /// A removed question back at its place, with its files, unless it is there already.
+    fn give_back_question(&mut self, before: &Snapshot, id: &str) -> bool {
+        let Some(index) = before.paper.questions.iter().position(|q| q.id == id) else {
+            return false;
+        };
+        if self.project.paper.question(id).is_some() {
+            return false;
+        }
+        let question = before.paper.questions[index].clone();
+        let gesture = Gesture::TakenBack(Box::new(before.gesture.clone()));
+        self.record(gesture, Some(id));
+        let at = index.min(self.project.paper.questions.len());
+        self.project.paper.questions.insert(at, question);
+        self.project.media.extend(before.media.clone());
+        self.selected = Some(id.to_string());
+        self.settle();
+        true
+    }
+
+    /// A removed answer or block back in its question, at its place, with its files.
+    fn give_back_part(&mut self, before: &Snapshot, id: &str, gesture: &Gesture) -> bool {
+        let Some(old) = before.paper.question(id) else {
+            return false;
+        };
+        if self.project.paper.question(id).is_none() {
+            return false;
+        }
+        let old = old.clone();
+        self.record(Gesture::TakenBack(Box::new(gesture.clone())), Some(id));
+        if let Some(q) = self.project.paper.questions.iter_mut().find(|q| q.id == id) {
+            match gesture {
+                Gesture::AnswerRemoved(index, _) => {
+                    if let Some(option) = old.options.get(*index) {
+                        let at = (*index).min(q.options.len());
+                        q.options.insert(at, option.clone());
+                        ops::renumber_options(q);
+                    }
+                }
+                Gesture::BlockRemoved(index) => {
+                    if let Some(block) = old.body.get(*index) {
+                        let at = (*index).min(q.body.len());
+                        q.body.insert(at, block.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.project.media.extend(before.media.clone());
+        self.selected = Some(id.to_string());
+        self.settle();
+        true
+    }
+
+    /// A removed theme back at its place, unless it is there already.
+    fn give_back_theme(&mut self, before: &Snapshot, id: &str) -> bool {
+        let Some(index) = before.paper.themes.iter().position(|t| t.id == id) else {
+            return false;
+        };
+        if self.project.paper.theme(id).is_some() {
+            return false;
+        }
+        let theme = before.paper.themes[index].clone();
+        self.record(
+            Gesture::TakenBack(Box::new(before.gesture.clone())),
+            Some(id),
+        );
+        let at = index.min(self.project.paper.themes.len());
+        self.project.paper.themes.insert(at, theme);
+        self.settle();
         true
     }
 
@@ -389,11 +602,20 @@ impl Studio {
             multiple,
             media,
             gesture,
+            subject,
+            step,
         } = kept;
+        // The question the step changed opens, so the teacher sees what came back.
+        let shown = match &gesture {
+            Gesture::QuestionRemoved(_) if redoing => selected,
+            _ => subject
+                .filter(|id| paper.question(id).is_some())
+                .or(selected),
+        };
         self.project.paper = paper;
-        self.selected = selected;
+        self.selected = shown;
         self.multiple = multiple;
-        self.history.typing = false;
+        self.history.typing = None;
         let unused = self.unused_media();
         let other = if redoing {
             self.history.undo.last_mut()
@@ -407,6 +629,7 @@ impl Studio {
         self.announce = Some(Announce {
             gesture,
             undone: !redoing,
+            step,
         });
         self.read_issues.clear();
         self.refresh_media_urls();
@@ -420,17 +643,26 @@ impl Studio {
 
     // ---- Edits ----
 
-    /// Any typed change to the paper goes through here: one step per typing run.
-    pub fn edit_paper(&mut self, change: impl FnOnce(&mut Paper)) {
-        if !self.history.typing {
-            self.record(Gesture::Typing);
+    /// A typed change: one step per typing run on one field. Another field, another question,
+    /// or any other gesture starts another step.
+    fn typed(&mut self, subject: Option<&str>, part: Part, change: impl FnOnce(&mut Paper)) {
+        let run = (subject.map(str::to_string), part);
+        if self.history.typing.as_ref() != Some(&run) {
+            let number = subject.map_or(0, |id| self.number(id));
+            self.record(Gesture::Typing(number, part), subject);
         }
         change(&mut self.project.paper);
         self.settle();
     }
 
-    pub fn edit_question(&mut self, id: &str, change: impl FnOnce(&mut Question)) {
-        self.edit_paper(|paper| {
+    /// A change to the paper's settings, typed or chosen.
+    pub fn edit_paper(&mut self, change: impl FnOnce(&mut Paper)) {
+        self.typed(None, Part::Settings, change);
+    }
+
+    /// A change typed or chosen in one part of a question.
+    pub fn edit_question(&mut self, id: &str, part: Part, change: impl FnOnce(&mut Question)) {
+        self.typed(Some(id), part, |paper| {
             if let Some(q) = paper.questions.iter_mut().find(|q| q.id == id) {
                 change(q);
             }
@@ -439,13 +671,22 @@ impl Studio {
 
     /// A gesture on the paper: its own step, announced when it takes something away.
     fn gesture(&mut self, gesture: Gesture, change: impl FnOnce(&mut Self)) {
-        self.record(gesture);
+        self.subject_gesture(gesture, None, change);
+    }
+
+    fn subject_gesture(
+        &mut self,
+        gesture: Gesture,
+        subject: Option<&str>,
+        change: impl FnOnce(&mut Self),
+    ) {
+        self.record(gesture, subject);
         change(self);
         self.settle();
     }
 
     fn question_gesture(&mut self, id: &str, gesture: Gesture, change: impl FnOnce(&mut Question)) {
-        self.gesture(gesture, |s| {
+        self.subject_gesture(gesture, Some(id), |s| {
             if let Some(q) = s.project.paper.questions.iter_mut().find(|q| q.id == id) {
                 change(q);
             }
@@ -530,7 +771,7 @@ impl Studio {
             .or_else(|| index.checked_sub(1).and_then(|i| questions.get(i)))
             .map(|q| q.id.clone());
         let number = index + 1;
-        self.gesture(Gesture::QuestionRemoved(number), |s| {
+        self.subject_gesture(Gesture::QuestionRemoved(number), Some(id), |s| {
             ops::remove_question(&mut s.project.paper, id);
             s.selected = next;
             s.open_statement();
@@ -543,7 +784,12 @@ impl Studio {
             return Err(ops::IdError::Taken);
         }
         let mut result = Ok(());
-        self.edit_paper(|paper| result = ops::rename_question(paper, id, new_id));
+        self.typed(Some(id), Part::Id, |paper| {
+            result = ops::rename_question(paper, id, new_id);
+        });
+        if let Some(aside) = self.aside.remove(id) {
+            self.aside.insert(new_id.to_string(), aside);
+        }
         if self.multiple.remove(id) {
             self.multiple.insert(new_id.to_string());
         }
@@ -561,23 +807,54 @@ impl Studio {
         }
     }
 
-    /// Changes the type of a question. Written answers replaced by true and false, or right
-    /// answers unticked, are announced with a way back.
+    /// Changes the type of a question. Between true or false and the other types, the answers
+    /// of the type left are set aside and those set aside earlier come back: switching to true
+    /// or false and back loses nothing. Answers set aside or unticked are announced.
     pub fn set_kind(&mut self, id: &str, kind: Kind) {
         let lang = self.project.paper.lang.clone();
-        let lost = self.project.paper.question(id).is_some_and(|q| {
-            let replaced = kind == Kind::TrueFalse
-                && ops::kind(q) != Kind::TrueFalse
-                && q.options
-                    .iter()
-                    .any(|o| !o.text.trim().is_empty() || !o.explanation.trim().is_empty());
-            let unticked = kind == Kind::Single && q.correct_count() > 1;
-            replaced || unticked
+        let Some(question) = self.project.paper.question(id) else {
+            return;
+        };
+        let from = self.kind(question);
+        let crossing = (from == Kind::TrueFalse) != (kind == Kind::TrueFalse);
+        let written = |q: &Question| {
+            q.options
+                .iter()
+                .filter(|o| !o.text.trim().is_empty() || !o.explanation.trim().is_empty())
+                .count()
+        };
+        // Only answers of the type chosen come back: an undo may have left others aside.
+        let back = self.aside.get(id).filter(|options| {
+            let probe = Question {
+                options: options.to_vec(),
+                ..Question::default()
+            };
+            crossing && probe.is_true_false() == (kind == Kind::TrueFalse)
         });
+        let back = back.cloned();
+        let answers = if let Some(back) = back.as_ref().filter(|b| {
+            b.iter()
+                .any(|o| !o.text.trim().is_empty() || !o.explanation.trim().is_empty())
+        }) {
+            Answers::Restored(back.len())
+        } else if crossing && kind == Kind::TrueFalse && written(question) > 0 {
+            Answers::SetAside(written(question))
+        } else if kind == Kind::Single && question.correct_count() > 1 {
+            Answers::Unticked
+        } else {
+            Answers::Kept
+        };
+        let left = question.options.clone();
         let number = self.number(id);
-        self.gesture(Gesture::KindChanged(number, lost), |s| {
+        self.subject_gesture(Gesture::KindChanged(number, answers), Some(id), |s| {
             if let Some(q) = s.project.paper.questions.iter_mut().find(|q| q.id == id) {
+                if let Some(back) = back {
+                    q.options = back;
+                }
                 ops::set_kind(q, kind, &lang);
+            }
+            if crossing {
+                s.aside.insert(id.to_string(), left);
             }
             if kind == Kind::Multiple {
                 s.multiple.insert(id.to_string());
@@ -593,7 +870,9 @@ impl Studio {
             .paper
             .question(id)
             .is_some_and(|q| self.kind(q) != Kind::Multiple);
-        self.edit_question(id, |q| ops::toggle_correct(q, index, single));
+        self.edit_question(id, Part::Ticks, |q| ops::toggle_correct(q, index, single));
+        // Each tick is a step of its own.
+        self.history.typing = None;
     }
 
     pub fn add_option(&mut self, id: &str) {
@@ -601,8 +880,7 @@ impl Studio {
     }
 
     pub fn remove_option(&mut self, id: &str, index: usize) {
-        let letter = char::from(b'A' + u8::try_from(index % 26).unwrap_or(0));
-        self.question_gesture(id, Gesture::AnswerRemoved(letter), |q| {
+        self.question_gesture(id, Gesture::AnswerRemoved(index, letter(index)), |q| {
             ops::remove_option(q, index);
         });
     }
@@ -637,7 +915,7 @@ impl Studio {
     }
 
     pub fn remove_block(&mut self, id: &str, index: usize) {
-        self.question_gesture(id, Gesture::BlockRemoved, |q| {
+        self.question_gesture(id, Gesture::BlockRemoved(index), |q| {
             if index < q.body.len() {
                 q.body.remove(index);
             }
@@ -683,7 +961,13 @@ impl Studio {
         latex: &str,
     ) -> Option<usize> {
         let mut caret = None;
-        self.edit_question(id, |q| {
+        let part = match target {
+            Some((Field::Answer(k), ..)) => Part::Answer(letter(k)),
+            Some((Field::Explanation(k), ..)) => Part::Explanation(letter(k)),
+            Some((Field::Rule, ..)) => Part::Rule,
+            _ => Part::Statement,
+        };
+        self.edit_question(id, part, |q| {
             if let Some((field, start, end)) = target
                 && let Some(text) = field.text_mut(q)
             {
@@ -738,7 +1022,7 @@ impl Studio {
             .theme(theme_id)
             .map(|t| t.title.clone())
             .unwrap_or_default();
-        self.gesture(Gesture::ThemeRemoved(title), |s| {
+        self.subject_gesture(Gesture::ThemeRemoved(title), Some(theme_id), |s| {
             ops::remove_theme(&mut s.project.paper, theme_id);
         });
     }
@@ -751,7 +1035,7 @@ impl Studio {
 
     /// Renames a theme as typed; its id stays, results and the file refer to it.
     pub fn rename_theme(&mut self, theme_id: &str, title: &str) {
-        self.edit_paper(|paper| {
+        self.typed(Some(theme_id), Part::ThemeName, |paper| {
             if let Some(theme) = paper.themes.iter_mut().find(|t| t.id == theme_id) {
                 theme.title = title.to_string();
             }
@@ -771,6 +1055,11 @@ impl Studio {
     pub fn media_urls(&self) -> &BTreeMap<String, String> {
         &self.media_urls
     }
+}
+
+/// The letter of an answer, as the editor shows it: A for the first.
+pub fn letter(index: usize) -> char {
+    char::from(b'A' + u8::try_from(index % 26).unwrap_or(0))
 }
 
 /// `base`, or `base 2`, `base 3`... the first title no theme of the paper has.
@@ -993,7 +1282,7 @@ mod tests {
     fn a_visual_edit_reaches_the_exported_source() {
         let mut s = studio();
         let id = s.selected.clone().expect("selection");
-        s.edit_question(&id, |q| q.rule = "Read twice.".into());
+        s.edit_question(&id, Part::Rule, |q| q.rule = "Read twice.".into());
         let source = s.project.source();
         assert!(source.contains("RULE: Read twice."), "{source}");
     }
@@ -1097,11 +1386,8 @@ mod tests {
         s.select(&id);
         s.remove_question(&id);
         assert_eq!(
-            s.announce,
-            Some(Announce {
-                gesture: Gesture::QuestionRemoved(2),
-                undone: false
-            })
+            s.announce.as_ref().map(|a| (&a.gesture, a.undone)),
+            Some((&Gesture::QuestionRemoved(2), false))
         );
         assert!(s.project.paper.question(&id).is_none());
         assert!(s.undo());
@@ -1135,7 +1421,7 @@ mod tests {
         let id = s.project.paper.questions[0].id.clone();
         let original = s.project.paper.questions[0].rule.clone();
         for rule in ["R", "Ru", "Rul", "Rule"] {
-            s.edit_question(&id, |q| q.rule = rule.into());
+            s.edit_question(&id, Part::Rule, |q| q.rule = rule.into());
         }
         assert_eq!(s.announce, None, "typing is not announced");
         s.add_option(&id);
@@ -1191,7 +1477,7 @@ mod tests {
     fn issues_land_on_their_question() {
         let mut s = studio();
         let id = s.project.paper.questions[0].id.clone();
-        s.edit_question(&id, |q| {
+        s.edit_question(&id, Part::Ticks, |q| {
             q.options.iter_mut().for_each(|o| o.is_correct = false)
         });
         let issues = s.issues();
@@ -1250,5 +1536,98 @@ mod tests {
         let caret = s.insert_formula(&id, Some((Field::Rule, 0, 0)), r"\pi");
         assert_eq!(caret, Some(5));
         assert!(s.project.paper.questions[0].rule.starts_with(r"$\pi$"));
+    }
+
+    /// V1 R1: a type clicked on one question after typing in another is its own step; one
+    /// Ctrl+Z gives back the type and leaves the other question's text alone.
+    #[test]
+    fn one_undo_takes_back_one_gesture_on_its_own_question() {
+        let mut s = studio();
+        let (q1, q2) = (
+            s.project.paper.questions[0].id.clone(),
+            s.project.paper.questions[1].id.clone(),
+        );
+        s.select(&q2);
+        let written = s.project.paper.questions[1].options[1].explanation.clone();
+        s.edit_question(&q2, Part::Answer('A'), |q| q.options[0].text = "Typed".into());
+        s.edit_question(&q2, Part::Explanation('B'), |q| {
+            q.options[1].explanation = "Because".into();
+        });
+        s.select(&q1);
+        s.set_kind(&q1, Kind::Multiple);
+        assert!(s.undo());
+        assert_ne!(
+            s.kind(s.project.paper.question(&q1).expect("q1")),
+            Kind::Multiple
+        );
+        let typed = s.project.paper.question(&q2).expect("q2");
+        assert_eq!(typed.options[0].text, "Typed");
+        assert_eq!(typed.options[1].explanation, "Because");
+        // The next undo takes back the explanation only, opens its question and names it.
+        assert!(s.undo());
+        let typed = s.project.paper.question(&q2).expect("q2");
+        assert_eq!(typed.options[0].text, "Typed");
+        assert_eq!(typed.options[1].explanation, written);
+        assert_eq!(s.selected.as_deref(), Some(q2.as_str()));
+        let said = crate::texts::FR.announce(s.announce.as_ref().expect("told"));
+        assert_eq!(said, "Annulé : saisie de l'explication B, question 2.");
+    }
+
+    /// V1-04, V2: true or false sets the written answers aside; the earlier type brings them
+    /// back, whatever was clicked in between.
+    #[test]
+    fn true_or_false_sets_the_answers_aside_and_the_earlier_type_brings_them_back() {
+        let mut s = studio();
+        let id = s.project.paper.questions[0].id.clone();
+        let options = s.project.paper.questions[0].options.clone();
+        s.set_kind(&id, Kind::TrueFalse);
+        let told = s.announce.clone().expect("told");
+        assert!(matches!(
+            told.gesture,
+            Gesture::KindChanged(1, Answers::SetAside(n)) if n == options.len()
+        ));
+        assert!(crate::texts::EN.announce(&told).contains("set aside"));
+        s.edit_question(&id, Part::Explanation('A'), |q| {
+            q.options[0].explanation = "True because".into();
+        });
+        s.set_kind(&id, Kind::Single);
+        assert_eq!(s.project.paper.questions[0].options, options);
+        assert!(matches!(
+            s.announce.as_ref().map(|a| &a.gesture),
+            Some(Gesture::KindChanged(1, Answers::Restored(_)))
+        ));
+        // And true or false again finds its own explanation.
+        s.set_kind(&id, Kind::TrueFalse);
+        assert_eq!(
+            s.project.paper.questions[0].options[0].explanation,
+            "True because"
+        );
+    }
+
+    /// The banner stays through later steps, and its Undo gives back only what it took away.
+    #[test]
+    fn the_banner_takes_back_its_gesture_after_other_steps() {
+        let mut s = studio();
+        let removed = s.project.paper.questions[1].id.clone();
+        let other = s.project.paper.questions[0].id.clone();
+        s.remove_question(&removed);
+        s.edit_question(&other, Part::Rule, |q| q.rule = "Kept".into());
+        assert!(
+            s.announce
+                .as_ref()
+                .is_some_and(|a| a.gesture == Gesture::QuestionRemoved(2) && !a.undone),
+            "still told"
+        );
+        assert!(s.take_back());
+        assert_eq!(s.project.paper.questions[1].id, removed);
+        assert_eq!(s.project.paper.question(&other).map(|q| q.rule.as_str()), Some("Kept"));
+        assert_eq!(
+            crate::texts::EN.announce(s.announce.as_ref().expect("told")),
+            "Question 2 restored."
+        );
+        // Ctrl+Z after it removes the question again, the rule stays.
+        assert!(s.undo());
+        assert!(s.project.paper.question(&removed).is_none());
+        assert_eq!(s.project.paper.question(&other).map(|q| q.rule.as_str()), Some("Kept"));
     }
 }

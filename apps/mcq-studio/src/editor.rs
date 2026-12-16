@@ -10,7 +10,7 @@ use mcq_player::markdown;
 
 use crate::class_stats::{self, ClassResults};
 use crate::preview::PreviewState;
-use crate::state::{self, FORMULA_PALETTE, Field, Space, Studio, Tone};
+use crate::state::{self, FORMULA_PALETTE, Field, Part, Space, Studio, Tone};
 use crate::texts::{Lang, Texts, fill};
 use crate::{actions, preview};
 
@@ -554,7 +554,7 @@ fn question_editor(
                         id: "q-level", title: "{t.level_hint}", "aria-describedby": "q-level-hint",
                         onchange: { let id = id.clone(); move |e: FormEvent| {
                             let level = e.value().parse().ok().and_then(Level::from_number).unwrap_or_default();
-                            studio.write().edit_question(&id, |q| q.level = level);
+                            studio.write().edit_question(&id, Part::Level, |q| q.level = level);
                         } },
                         for (n, label) in t.levels.iter().enumerate() {
                             option { key: "{n}", value: "{n}", selected: n as u32 == level, "{label}" }
@@ -570,7 +570,7 @@ fn question_editor(
                         "aria-describedby": "q-seconds-hint",
                         oninput: { let id = id.clone(); move |e: FormEvent| {
                             let seconds = e.value().trim().parse().unwrap_or(0);
-                            studio.write().edit_question(&id, |q| q.estimated_seconds = seconds);
+                            studio.write().edit_question(&id, Part::Time, |q| q.estimated_seconds = seconds);
                         } },
                     }
                     p { id: "q-seconds-hint", class: "muted small-text", "{seconds_auto}" }
@@ -669,7 +669,7 @@ fn question_editor(
                                 "aria-label": "{t.answer_placeholder} {letter}",
                                 placeholder: "{t.answer_placeholder} {letter}",
                                 value: "{option.text}",
-                                oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.options[k].text = e.value()) },
+                                oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Answer(state::letter(k)), |q| q.options[k].text = e.value()) },
                             }
                             {student_label(&format!("x-{id}-{k}"), t.explanation, t)}
                             textarea {
@@ -677,7 +677,7 @@ fn question_editor(
                                 "data-field": "{Field::Explanation(k).name()}", "data-question": "{qid}",
                                 placeholder: "{t.explanation_placeholder}",
                                 value: "{option.explanation}",
-                                oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.options[k].explanation = e.value()) },
+                                oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Explanation(state::letter(k)), |q| q.options[k].explanation = e.value()) },
                             }
                         }
                         div { class: "block-actions",
@@ -697,12 +697,12 @@ fn question_editor(
                     {student_label("q-rule", t.rule, t)}
                     textarea { id: "q-rule", rows: "2", value: "{question.rule}", placeholder: "{t.rule_placeholder}",
                         "data-field": "{Field::Rule.name()}", "data-question": "{qid}",
-                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.rule = e.value().replace('\n', " ")) } }
+                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Rule, |q| q.rule = e.value().replace('\n', " ")) } }
                 }
                 div { class: "field",
                     {student_label("q-review", t.review, t)}
                     input { id: "q-review", r#type: "text", value: "{question.course_ref}", placeholder: "{t.review_placeholder}",
-                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.course_ref = e.value()) } }
+                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Revise, |q| q.course_ref = e.value()) } }
                 }
             }
 
@@ -740,7 +740,7 @@ fn block_editor(
                 textarea {
                     id: "b-{k}", rows: "3", value: "{text}",
                     "data-field": "{Field::Block(k).name()}", "data-question": "{id}",
-                    oninput: move |e| studio.write().edit_question(&id, |q| if let Some(Block::Text(text)) = q.body.get_mut(k) { *text = e.value() }),
+                    oninput: move |e| studio.write().edit_question(&id, Part::Statement, |q| if let Some(Block::Text(text)) = q.body.get_mut(k) { *text = e.value() }),
                 }
             }
         },
@@ -755,17 +755,17 @@ fn block_editor(
                     div { class: "code-meta",
                         label { "{t.language}"
                             input { r#type: "text", class: "mono", value: "{code.language}", placeholder: "cs, cpp, python...",
-                                oninput: move |e| studio.write().edit_question(&id_a, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.language = e.value().trim().to_string() }) }
+                                oninput: move |e| studio.write().edit_question(&id_a, Part::Code, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.language = e.value().trim().to_string() }) }
                         }
                         label { "{t.highlighted_lines}"
                             input { r#type: "text", class: "mono", value: "{lines}", placeholder: "3,5-6",
-                                onchange: move |e| studio.write().edit_question(&id_b, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.highlighted_lines = mcq_format::line_ranges(&e.value()) }) }
+                                onchange: move |e| studio.write().edit_question(&id_b, Part::Code, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.highlighted_lines = mcq_format::line_ranges(&e.value()) }) }
                         }
                     }
                     textarea {
                         class: "mono code-text", rows: "{rows}", spellcheck: "false", value: "{code.source}",
                         "aria-label": "{t.code_block}",
-                        oninput: move |e| studio.write().edit_question(&id, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.source = e.value().replace('\t', "    ").trim_end_matches('\n').to_string() }),
+                        oninput: move |e| studio.write().edit_question(&id, Part::Code, |q| if let Some(Block::Code(c)) = q.body.get_mut(k) { c.source = e.value().replace('\t', "    ").trim_end_matches('\n').to_string() }),
                     }
                 }
             }
@@ -785,7 +785,7 @@ fn block_editor(
                         span { class: "mono muted", "{path}" }
                         label { r#for: "alt-{k}", "{t.alt_text}" }
                         input { id: "alt-{k}", r#type: "text", value: "{alt}", placeholder: "{t.alt_hint}",
-                            oninput: move |e| studio.write().edit_question(&id, |q| if let Some(Block::Media(m)) = q.body.get_mut(k) { m.alt = e.value() }) }
+                            oninput: move |e| studio.write().edit_question(&id, Part::Caption, |q| if let Some(Block::Media(m)) = q.body.get_mut(k) { m.alt = e.value() }) }
                     }
                 }
             }
