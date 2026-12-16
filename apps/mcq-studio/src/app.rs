@@ -93,6 +93,15 @@ pub fn App() -> Element {
     let mut welcome = use_signal(|| false);
     // Analysed again only when the copies or the decisions change, not at every keystroke.
     let class = use_memo(move || ClassResults::from_correction(&correction.read()));
+    // The key locked or changed: the correction it opened is sealed again, until a key opens it.
+    use_effect(move || {
+        if identity.read().is_none() {
+            let open = correction.peek().is_open() && !correction.peek().sample;
+            if open {
+                correction.write().lock();
+            }
+        }
+    });
 
     use_effect(move || {
         let tag = if lang() == Lang::Fr { "fr" } else { "en" };

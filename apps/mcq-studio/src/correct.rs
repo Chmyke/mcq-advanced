@@ -1728,6 +1728,22 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
     }
 }
 
+/// What Correct says while the key is locked and files wait for it: the correction in progress
+/// kept here (its paper's title when known, its copies), or its paper alone; nothing when no
+/// copy and no title tell what is waiting.
+pub fn locked_line(title: Option<&str>, copies: usize, c: &CorrectTexts) -> Option<String> {
+    let n = ("n", copies.to_string());
+    match (title, copies) {
+        (Some(title), 0) => Some(fill(c.locked_paper, &[("title", title.to_string())])),
+        (Some(title), _) => Some(fill(
+            c.locked_correction,
+            &[("title", title.to_string()), n],
+        )),
+        (None, 0) => None,
+        (None, _) => Some(fill(c.locked_correction_untitled, &[n])),
+    }
+}
+
 fn refusal_text(refusal: Refusal, c: &CorrectTexts) -> &'static str {
     match refusal {
         Refusal::Unknown => c.refused_unknown,
@@ -1838,6 +1854,8 @@ pub fn CorrectSpace(
         .map(|(name, why)| (name.clone(), refusal_text(*why, c)))
         .collect();
     let waiting = state.pending();
+    let waiting_copies = state.pending_copies();
+    let foreign = state.foreign();
     let copies = state.copies.len();
     let sample = state.sample;
     // Each version set aside, said against the one the analysis uses.
@@ -1858,13 +1876,17 @@ pub fn CorrectSpace(
     let title = paper.as_ref().map(|p| p.title.clone()).or_else(|| {
         kept_now
             .as_ref()
-            .filter(|_| state.package_pending())
+            .filter(|k| state.waits_for(k))
             .map(|k| k.title.clone())
     });
     let file = package_file
         .clone()
         .or_else(|| kept_now.as_ref().map(|k| k.file_name.clone()))
         .unwrap_or_default();
+    // Before the key is unlocked, the correction kept here is said as kept, not as "0 copies".
+    let locked = (!sample && identity.read().is_none() && waiting > 0)
+        .then(|| locked_line(title.as_deref(), waiting_copies, c))
+        .flatten();
     let package_line =
         title.map(|title| fill(c.package_ready, &[("title", title), ("file", file)]));
     // Another paper is in, or none: the last published one is a click away.
@@ -1988,7 +2010,9 @@ pub fn CorrectSpace(
                     }
                 }
                 p { class: "muted", "{c.drop_hint}" }
-                if let Some(line) = package_line { p { strong { "{line}" } } }
+                if let Some(line) = locked.clone() {
+                    p { class: "notice locked-correction", Glyph { icon: Icon::Lock } " {line}" }
+                } else if let Some(line) = package_line { p { strong { "{line}" } } }
                 // The end code to give the candidates, found from the package (Publish batch).
                 if let Some(package) = package_bytes { crate::sheets::PackageCodes { package, identity, t } }
                 for (k, (paper_id, line)) in others.into_iter().enumerate() {
@@ -1998,11 +2022,14 @@ pub fn CorrectSpace(
                         button { class: "small", onclick: move |_| correction.write().drop_other(paper_id), "{c.drop_other}" }
                     }
                 }
-                p { "{copies_line}" }
-                if counted == 0 && copies > 0 && paper.is_some() {
-                    p { class: "notice warn", "{fill(c.no_match, &[(\"n\", copies.to_string())])}" }
+                if locked.is_none() {
+                    p { "{copies_line}" }
+                    if counted == 0 && copies > 0 && paper.is_some() {
+                        p { class: "notice warn", "{fill(c.no_match, &[(\"n\", copies.to_string())])}" }
+                    }
+                    if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
                 }
-                if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
+                if foreign > 0 { p { class: "notice", Glyph { icon: Icon::Lock } " {fill(c.foreign_files, &[(\"n\", foreign.to_string())])}" } }
                 if !refused.is_empty() {
                     h3 { Glyph { icon: Icon::Warning } " {c.refused}" }
                     ul { class: "refused", for (k, (name, why)) in refused.into_iter().enumerate() { li { key: "{k}", span { class: "mono", "{name}" } " ({why})" } } }

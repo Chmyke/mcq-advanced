@@ -836,3 +836,75 @@ fn a_question_not_in_this_editor_is_not_offered_to_edit() {
     assert!(!elsewhere.contains(&label), "{elsewhere}");
     assert!(elsewhere.contains("importez d"), "{elsewhere}");
 }
+
+#[test]
+fn locking_the_key_seals_the_correction_and_another_key_loses_nothing() {
+    let mut rng = TestRng(23);
+    let amira = Identity::generate(&mut rng);
+    let julien = Identity::generate(&mut rng);
+    let (package, copies) = exam(&amira, &mut rng, &["Alex Example", "Sam Sample"]);
+    let (theirs, their_copies) = exam(&julien, &mut rng, &["Other Class"]);
+    let mut c = Correction::default();
+    c.add_file("exam.mcqpack", package, Some(&amira));
+    c.add_file("a.mcqres", copies[0].clone(), Some(&amira));
+    c.add_file("b.mcqres", copies[1].clone(), Some(&amira));
+    let id = c.package.as_ref().expect("package").key.questions[0]
+        .id
+        .clone();
+    c.decide(Adjustment::neutralize(&id));
+    let report = c.report();
+    let kept = c.session();
+    assert!(c.is_open());
+
+    // Locked: nothing readable stays, the same files are kept, the decisions too.
+    c.lock();
+    assert!(!c.is_open());
+    assert!(c.package.is_none() && c.copies.is_empty() && c.report().is_none());
+    assert_eq!(c.pending(), 3);
+    assert_eq!(c.pending_copies(), 2);
+    assert_eq!(c.session(), kept);
+
+    // Another teacher's key: Amira's files are set aside, not refused, and kept.
+    c.open_pending(&julien);
+    assert!(c.refused.is_empty(), "{:?}", c.refused);
+    assert_eq!(c.foreign(), 3);
+    assert_eq!(c.pending(), 0);
+    c.add_file("theirs.mcqpack", theirs, Some(&julien));
+    c.add_file("o.mcqres", their_copies[0].clone(), Some(&julien));
+    assert_eq!(c.copies.len(), 1);
+    let both = c.session();
+    let mut back = Correction::default();
+    back.restore(&both, Some(&julien));
+    assert_eq!(back.foreign(), 3);
+    assert!(back.refused.is_empty(), "{:?}", back.refused);
+
+    // Locked again and Amira's key unlocked: her correction comes back whole, his set aside.
+    c.lock();
+    c.open_pending(&amira);
+    assert_eq!(c.copies.len(), 2);
+    assert_eq!(c.foreign(), 2);
+    assert_eq!(c.report(), report);
+}
+
+#[test]
+fn before_unlocking_correct_says_the_correction_is_kept_not_zero_copies() {
+    use mcq_studio::correct::locked_line;
+    let c = FR.correction;
+    let line = locked_line(Some("Sample paper"), 2, c).expect("line");
+    assert!(
+        line.starts_with("Votre correction en cours (Sample paper, 2 copies) est gardée ici"),
+        "{line}"
+    );
+    assert!(!line.contains("0 copie"), "{line}");
+    let one = locked_line(None, 1, EN.correction).expect("line");
+    assert_eq!(
+        one,
+        "Your correction in progress (1 copy) is kept here: unlock your key above to reopen it."
+    );
+    let paper = locked_line(Some("Sample paper"), 0, EN.correction).expect("line");
+    assert!(
+        paper.starts_with("The paper “Sample paper” is kept here"),
+        "{paper}"
+    );
+    assert_eq!(locked_line(None, 0, c), None);
+}

@@ -152,14 +152,15 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .settings, .publish { max-width: 52rem; margin: 0 auto; }
 .theme-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: .6rem; align-items: end; padding: .4rem 0; border-bottom: 1px solid var(--border); }
 .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+/* The key: loading first, creation unfolded under it; lock or change once unlocked. */
+.create-key { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+.identity-actions { margin-top: .6rem; }
+/* The folded creation reads as a way somewhere, not as a sentence. */
+button.link.create-other { color: var(--accent); text-decoration: underline; padding: 0; text-align: left; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .result .big { font-size: 1.4em; }
 .room-sheet h1, .teacher-sheet h1 { margin: 0; }
-/* A package's mode, the same pill everywhere: exam in amber with a lock, practice in blue with a book. */
-.mode-badge { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 700; letter-spacing: .06em; padding: .15rem .6rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
-.mode-badge .glyph { width: 1em; height: 1em; }
-.mode-badge.exam { color: var(--warn); background: var(--warn-bg); }
-.mode-badge.practice { color: var(--accent); background: var(--accent-soft); }
+/* The mode pill (.mode-badge) comes with the player's stylesheet. */
 .sheet-head, .result-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-bottom: .8rem; }
 .result-head p { margin: 0; }
 .result .actions { margin: .8rem 0 1.2rem; }

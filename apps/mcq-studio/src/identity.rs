@@ -1,9 +1,10 @@
 //! The teacher's identity, created or unlocked once per session: Publish signs with it, Correct
 //! opens copies with it.
 //!
-//! With an identity kept in the browser, unlocking it is the only way shown: creating another one
-//! is folded behind a link and warned about, since the copies of the papers already published
-//! open with the kept one only.
+//! Loading or unlocking a key is the way shown: creating one is folded behind a link, and warned
+//! about when a key is kept here, since the copies of the papers already published open with
+//! the key they were published with only. Once unlocked, the key can be locked again or changed
+//! for another, so a computer shared by several teachers never leaves one's key open to the next.
 
 use std::rc::Rc;
 
@@ -42,6 +43,7 @@ pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -
             if let Some(fingerprint) = ready {
                 p { class: "notice", Glyph { icon: Icon::Check } " {t.identity_ready} " strong { class: "mono", "{fingerprint}" } }
                 p { class: "muted small-text", Glyph { icon: Icon::Info } " {t.fingerprint_hint}" }
+                {unlocked_actions(identity, identity_file, kept, creating, created_file, t)}
                 if let Some(file) = created_file() {
                     div { class: "notice warn",
                         p { "{t.identity_saved}" }
@@ -50,6 +52,38 @@ pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -
                 }
             } else {
                 IdentityForms { identity, identity_file, kept, creating, created_file, t }
+            }
+        }
+    }
+}
+
+/// Once unlocked: lock it again (the next unlock asks for its passphrase), or change it for
+/// another teacher's key. Neither forgets the key kept in this browser.
+pub fn unlocked_actions(
+    mut identity: Signal<Option<Rc<Identity>>>,
+    mut identity_file: Signal<Option<Vec<u8>>>,
+    mut kept: Signal<bool>,
+    mut creating: Signal<bool>,
+    mut created_file: Signal<Option<Vec<u8>>>,
+    t: &'static Texts,
+) -> Element {
+    rsx! {
+        div { class: "actions identity-actions",
+            IconButton { class: "lock-key", icon: Icon::Lock, label: t.identity_lock, tip: t.identity_lock_tip, shown: true,
+                onclick: move |_| {
+                    identity.set(None);
+                    created_file.set(None);
+                    creating.set(false);
+                },
+            }
+            IconButton { class: "change-key", icon: Icon::Key, label: t.identity_change, tip: t.identity_change_tip, shown: true,
+                onclick: move |_| {
+                    identity.set(None);
+                    identity_file.set(None);
+                    kept.set(false);
+                    created_file.set(None);
+                    creating.set(false);
+                },
             }
         }
     }
@@ -143,13 +177,14 @@ pub fn IdentityForms(
         }
     };
 
-    // A kept identity is unlocked, not replaced by mistake: creation waits behind its link.
-    let show_create = !kept() || creating();
+    // Loading the key is the main way; creating one waits behind its link, so a teacher come to
+    // correct does not make a key that opens none of the copies.
+    let show_create = creating();
     rsx! {
         if kept() {
             p { class: "notice", "{t.identity_kept}" }
         }
-        div { class: if show_create { "two-columns" } else { "" },
+        div { class: "identity-forms",
             div {
                 label { class: "file",
                     "{t.load_identity}"
@@ -187,10 +222,10 @@ pub fn IdentityForms(
                 }
             }
             if show_create {
-                div {
+                div { class: "create-key",
                     h3 { "{t.create_identity}" }
-                    if kept() {
-                        p { class: "notice warn", role: "note", "{t.create_other_warning}" }
+                    p { class: "notice warn", role: "note",
+                        if kept() { "{t.create_other_warning}" } else { "{t.create_first_warning}" }
                     }
                     form { class: "create", onsubmit: create,
                         label { r#for: "new-pass", "{t.new_passphrase}" }
@@ -216,7 +251,7 @@ pub fn IdentityForms(
             p {
                 button { r#type: "button", class: "link create-other", "aria-expanded": "false",
                     onclick: move |_| creating.set(true),
-                    "{t.create_other_identity}"
+                    if kept() { "{t.create_other_identity}" } else { "{t.no_key_yet}" }
                 }
             }
         }

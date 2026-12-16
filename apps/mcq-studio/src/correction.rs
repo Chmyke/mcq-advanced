@@ -94,6 +94,10 @@ pub struct Correction {
     sealed: Vec<(String, String, Rc<[u8]>)>,
     /// Files received before the identity was unlocked, opened as soon as it is.
     pending: Vec<(String, Vec<u8>)>,
+    /// Files that were waiting and that the key unlocked since does not open: another teacher's
+    /// work on a shared computer. Kept with the session, never refused, and tried again with the
+    /// next key unlocked.
+    foreign: Vec<(String, Vec<u8>)>,
     pub refused: Vec<(String, Refusal)>,
     /// The teacher's decisions on questions, applied at once to every mark.
     pub adjustments: Vec<Adjustment>,
@@ -113,10 +117,54 @@ impl Correction {
         self.pending.len()
     }
 
+    /// The copies among the files waiting for the identity.
+    pub fn pending_copies(&self) -> usize {
+        self.pending.iter().filter(|(_, b)| is_copy(b)).count()
+    }
+
+    /// The files kept for another teacher's key (see `foreign`).
+    pub fn foreign(&self) -> usize {
+        self.foreign.len()
+    }
+
+    /// True while something is open with the identity: a package, a copy, or files set aside
+    /// for another key.
+    pub fn is_open(&self) -> bool {
+        self.package.is_some()
+            || !self.others.is_empty()
+            || !self.copies.is_empty()
+            || !self.foreign.is_empty()
+    }
+
+    /// The key is locked again: everything opened goes back to its sealed file, waiting for the
+    /// next key unlocked, the decisions kept. The session kept in the browser holds the same
+    /// files, so nothing is lost and nothing readable stays on screen.
+    pub fn lock(&mut self) {
+        if self.sample {
+            return;
+        }
+        let mut sealed: Vec<(String, Vec<u8>)> = Vec::new();
+        for p in self.others.drain(..).chain(self.package.take()) {
+            sealed.push((p.file_name, p.bytes.to_vec()));
+        }
+        for (_, name, bytes) in self.sealed.drain(..) {
+            sealed.push((name, bytes.to_vec()));
+        }
+        sealed.append(&mut self.pending);
+        sealed.append(&mut self.foreign);
+        self.pending = sealed;
+        self.copies.clear();
+        self.refused.clear();
+    }
+
     /// Takes a dropped or chosen file: a package (`.mcqpack`) or a copy (`.mcqres`).
     pub fn add_file(&mut self, name: &str, bytes: Vec<u8>, identity: Option<&Identity>) {
         match identity {
-            Some(identity) => self.open(name, bytes, identity),
+            Some(identity) => {
+                if let Some((refusal, _)) = self.open(name, bytes, identity) {
+                    self.refused.push((name.to_string(), refusal));
+                }
+            }
             None if is_package(&bytes) || is_copy(&bytes) => {
                 self.pending.push((name.to_string(), bytes));
             }
@@ -138,6 +186,17 @@ impl Correction {
         }
     }
 
+    /// True when the kept paper is among the files waiting for the identity: its title can be
+    /// said before the key opens it. Another package waiting is not the kept one.
+    pub fn waits_for(&self, kept: &KeptPaper) -> bool {
+        let Ok(paper_id) = mcq_crypto::inspect(&kept.package).map(|h| h.paper_id) else {
+            return false;
+        };
+        self.pending.iter().any(|(_, bytes)| {
+            is_package(bytes) && mcq_crypto::inspect(bytes).is_ok_and(|h| h.paper_id == paper_id)
+        })
+    }
+
     /// True when the paper in use is the kept one (same published paper).
     pub fn holds(&self, kept: &KeptPaper) -> bool {
         let paper_id = mcq_crypto::inspect(&kept.package).map(|h| h.paper_id);
@@ -157,14 +216,33 @@ impl Correction {
             .any(|p| p.paper_id == paper_id)
     }
 
-    /// Opens the files that were waiting for the identity.
+    /// Opens the files that were waiting for the identity, and those set aside for another key;
+    /// what this key does not open is set aside again, not refused.
     pub fn open_pending(&mut self, identity: &Identity) {
-        for (name, bytes) in std::mem::take(&mut self.pending) {
-            self.open(&name, bytes, identity);
+        let mut waiting = std::mem::take(&mut self.pending);
+        waiting.append(&mut self.foreign);
+        for (name, bytes) in waiting {
+            self.take_back(name, bytes, identity);
         }
     }
 
-    fn open(&mut self, name: &str, bytes: Vec<u8>, identity: &Identity) {
+    /// A file of the session, opened with `identity`: another teacher's is set aside, not
+    /// refused, so locking and changing keys on a shared computer loses nobody's work.
+    fn take_back(&mut self, name: String, bytes: Vec<u8>, identity: &Identity) {
+        match self.open(&name, bytes, identity) {
+            Some((Refusal::NotYours, bytes)) => self.foreign.push((name, bytes)),
+            Some((refusal, _)) => self.refused.push((name, refusal)),
+            None => {}
+        }
+    }
+
+    /// Opens one file with the identity; the reason and the file back when it is not taken.
+    fn open(
+        &mut self,
+        name: &str,
+        bytes: Vec<u8>,
+        identity: &Identity,
+    ) -> Option<(Refusal, Vec<u8>)> {
         let refusal = |e: Error| match e {
             Error::WrongSecret => Refusal::NotYours,
             Error::WrongKind => Refusal::Unknown,
@@ -176,18 +254,21 @@ impl Correction {
                     .map(|key| (header, key))
             });
             match opened {
-                Ok((header, key)) => self.take_package(Package {
-                    file_name: name.to_string(),
-                    paper_id: header.paper_id,
-                    key,
-                    bytes: Rc::from(bytes),
-                }),
-                Err(e) => self.refused.push((name.to_string(), refusal(e))),
+                Ok((header, key)) => {
+                    self.take_package(Package {
+                        file_name: name.to_string(),
+                        paper_id: header.paper_id,
+                        key,
+                        bytes: Rc::from(bytes),
+                    });
+                    None
+                }
+                Err(e) => Some((refusal(e), bytes)),
             }
         } else if is_copy(&bytes) {
             match mcq_crypto::open_result(&bytes, identity) {
                 Ok((_, copy_id)) if self.copies.iter().any(|c| c.copy_id == copy_id) => {
-                    self.refused.push((name.to_string(), Refusal::AlreadyIn));
+                    Some((Refusal::AlreadyIn, bytes))
                 }
                 Ok((submission, copy_id)) => {
                     self.sealed
@@ -197,11 +278,12 @@ impl Correction {
                         copy_id,
                     });
                     self.settle();
+                    None
                 }
-                Err(e) => self.refused.push((name.to_string(), refusal(e))),
+                Err(e) => Some((refusal(e), bytes)),
             }
         } else {
-            self.refused.push((name.to_string(), Refusal::Unknown));
+            Some((Refusal::Unknown, bytes))
         }
     }
 
@@ -358,7 +440,7 @@ impl Correction {
     }
 
     /// The session to keep in the browser: every sealed file in (packages, copies, files waiting
-    /// for the identity) and the decisions. Empty when there is nothing to keep.
+    /// for the identity or set aside for another key) and the decisions. Empty when there is nothing to keep.
     pub fn session(&self) -> String {
         let mut lines = Vec::new();
         let file = |name: &str, bytes: &[u8]| {
@@ -374,7 +456,7 @@ impl Correction {
         for (_, name, bytes) in &self.sealed {
             lines.push(file(name, bytes));
         }
-        for (name, bytes) in &self.pending {
+        for (name, bytes) in self.pending.iter().chain(&self.foreign) {
             lines.push(file(name, bytes));
         }
         for a in &self.adjustments {
@@ -415,7 +497,10 @@ impl Correction {
             match fields.as_slice() {
                 ["F", name, bytes] => {
                     if let (Some(name), Some(bytes)) = (text(name), b64::decode(bytes)) {
-                        self.add_file(&name, bytes, identity);
+                        match identity {
+                            Some(identity) => self.take_back(name, bytes, identity),
+                            None => self.add_file(&name, bytes, None),
+                        }
                     }
                 }
                 ["D", kind, question, options] => {

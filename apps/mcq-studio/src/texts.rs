@@ -328,6 +328,15 @@ pub struct Texts {
     pub create_other_identity: &'static str,
     /// Shown once unfolded: the copies of papers published so far open with the kept one only.
     pub create_other_warning: &'static str,
+    /// With no key here, creating the first one is folded behind this link: loading comes first.
+    pub no_key_yet: &'static str,
+    /// Shown once unfolded with no key here: a new key opens none of the copies published so far.
+    pub create_first_warning: &'static str,
+    /// Once unlocked: lock the key again, or change it for another teacher's (shared computer).
+    pub identity_lock: &'static str,
+    pub identity_lock_tip: &'static str,
+    pub identity_change: &'static str,
+    pub identity_change_tip: &'static str,
     pub identity_keep: &'static str,
     /// The identity file the Studio downloads, in the interface language.
     pub identity_file: &'static str,
@@ -1022,6 +1031,12 @@ pub static EN: Texts = Texts {
     identity_forget: "Forget the key kept in this browser",
     create_other_identity: "Create another key",
     create_other_warning: "Careful: the copies of the papers published with your current key open with it alone. Create another one only if you have lost it for good.",
+    no_key_yet: "I don't have a key yet (a new key will not open the copies of a paper already published)",
+    create_first_warning: "Already published with a key? Load that one instead: a new key will not open its copies.",
+    identity_lock: "Lock",
+    identity_lock_tip: "Lock my key: its passphrase will be asked again before publishing or correcting",
+    identity_change: "Change key",
+    identity_change_tip: "Change key: lock this one and load another teacher's key",
     identity_keep: "Keep my key in this browser (still locked by its passphrase)",
     identity_file: "teacher-key.mcqid",
     show_passphrase: "Show",
@@ -1458,6 +1473,12 @@ pub static FR: Texts = Texts {
     identity_forget: "Oublier la clé gardée dans ce navigateur",
     create_other_identity: "Créer une autre clé",
     create_other_warning: "Attention : les copies des QCM publiés avec votre clé actuelle ne s'ouvriront qu'avec elle. N'en créez une autre que si vous l'avez perdue pour de bon.",
+    no_key_yet: "Je n'ai pas encore de clé (une nouvelle clé n'ouvrira pas les copies d'un QCM déjà publié)",
+    create_first_warning: "Vous avez déjà publié avec une clé ? Chargez plutôt celle-là : une nouvelle clé n'ouvrira pas ses copies.",
+    identity_lock: "Verrouiller",
+    identity_lock_tip: "Verrouiller ma clé : sa phrase de passe sera redemandée avant de publier ou de corriger",
+    identity_change: "Changer de clé",
+    identity_change_tip: "Changer de clé : verrouiller celle-ci et charger la clé d'un autre professeur",
     identity_keep: "Garder ma clé dans ce navigateur (toujours verrouillée par sa phrase de passe)",
     identity_file: "cle-professeur.mcqid",
     show_passphrase: "Afficher",
@@ -1591,6 +1612,13 @@ pub struct CorrectTexts {
     pub add_copies: &'static str,
     pub drop_hint: &'static str,
     pub waiting: &'static str,
+    /// Before the key is unlocked, in place of "0 copies opened": the correction kept here.
+    pub locked_correction: &'static str,
+    pub locked_correction_untitled: &'static str,
+    /// The same with a paper and no copy yet.
+    pub locked_paper: &'static str,
+    /// Files of the session the key unlocked does not open: another teacher's, kept aside.
+    pub foreign_files: &'static str,
     /// `{title}` and `{file}`: two publications of one paper share their title.
     pub package_ready: &'static str,
     pub copies_in: &'static str,
@@ -1792,6 +1820,10 @@ pub static CORRECT_EN: CorrectTexts = CorrectTexts {
     add_copies: "Add copies (.mcqres)",
     drop_hint: "All the copies at once: select them together in their folder (Ctrl+A), or drop the whole lot anywhere on the page, the package with them.",
     waiting: "{n} {n:file|files} waiting for your key.",
+    locked_correction: "Your correction in progress ({title}, {n} {n:copy|copies}) is kept here: unlock your key above to reopen it.",
+    locked_correction_untitled: "Your correction in progress ({n} {n:copy|copies}) is kept here: unlock your key above to reopen it.",
+    locked_paper: "The paper “{title}” is kept here: unlock your key above to correct it.",
+    foreign_files: "{n} {n:file|files} kept for another teacher's key: they open when that key is unlocked here.",
     package_ready: "Paper: {title} (file {file})",
     copies_in: "{n} {n:copy|copies} opened.",
     copies_split: "{n} {n:copy|copies} opened, {kept} marked ({out} left out: see “Copies to look at closely”).",
@@ -1998,6 +2030,10 @@ pub static CORRECT_FR: CorrectTexts = CorrectTexts {
     add_copies: "Ajouter des copies (.mcqres)",
     drop_hint: "Toutes les copies d'un coup : sélectionnez-les ensemble dans leur dossier (Ctrl+A), ou glissez le lot entier n'importe où sur la page, le paquet avec.",
     waiting: "{n} {n:fichier|fichiers} en attente de votre clé.",
+    locked_correction: "Votre correction en cours ({title}, {n} {n:copie|copie|copies}) est gardée ici : déverrouillez votre clé ci-dessus pour la rouvrir.",
+    locked_correction_untitled: "Votre correction en cours ({n} {n:copie|copie|copies}) est gardée ici : déverrouillez votre clé ci-dessus pour la rouvrir.",
+    locked_paper: "Le QCM « {title} » est gardé ici : déverrouillez votre clé ci-dessus pour le corriger.",
+    foreign_files: "{n} {n:fichier gardé|fichier gardé|fichiers gardés} pour la clé d'un autre professeur : {n:il s'ouvrira|il s'ouvrira|ils s'ouvriront} quand cette clé sera déverrouillée ici.",
     package_ready: "QCM : {title} (fichier {file})",
     copies_in: "{n} {n:copie ouverte|copie ouverte|copies ouvertes}.",
     copies_split: "{n} {n:copie ouverte|copie ouverte|copies ouvertes}, {kept} {kept:notée|notée|notées} ({out} {out:écartée|écartée|écartées} : voir « Copies à regarder de près »).",
