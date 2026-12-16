@@ -13,17 +13,24 @@ pub enum Icon {
     ArrowLeft,
     ArrowRight,
     ArrowUp,
+    Book,
     Braces,
+    Chart,
+    Check,
     Clock,
     Close,
     Copy,
     Correct,
     Download,
+    Eye,
     FileNew,
     Flag,
     Help,
     Image,
+    Info,
+    Key,
     Keyboard,
+    Lock,
     Mic,
     Monitor,
     Moon,
@@ -45,25 +52,33 @@ pub enum Icon {
     TextSmaller,
     Trash,
     Undo,
+    Warning,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 36] = [
+    pub const ALL: [Icon; 44] = [
         Icon::ArrowDown,
         Icon::ArrowLeft,
         Icon::ArrowRight,
         Icon::ArrowUp,
+        Icon::Book,
         Icon::Braces,
+        Icon::Chart,
+        Icon::Check,
         Icon::Clock,
         Icon::Close,
         Icon::Copy,
         Icon::Correct,
         Icon::Download,
+        Icon::Eye,
         Icon::FileNew,
         Icon::Flag,
         Icon::Help,
         Icon::Image,
+        Icon::Info,
+        Icon::Key,
         Icon::Keyboard,
+        Icon::Lock,
         Icon::Mic,
         Icon::Monitor,
         Icon::Moon,
@@ -85,6 +100,7 @@ impl Icon {
         Icon::TextSmaller,
         Icon::Trash,
         Icon::Undo,
+        Icon::Warning,
     ];
 
     /// The drawing, as one SVG path on the 24 x 24 grid. Circles are written as two arcs.
@@ -161,6 +177,20 @@ impl Icon {
             Icon::Trash => {
                 "M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"
             }
+            Icon::Book => {
+                "M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h13v-4M8 7h7"
+            }
+            Icon::Chart => "M4 20h16M7 16v-5M12 16V6M17 16v-8",
+            Icon::Check => "M5 12.5l4.5 4.5L19 7",
+            Icon::Eye => {
+                "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"
+            }
+            Icon::Info => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11v6M12 7.5h.01",
+            Icon::Key => "M3 15a4 4 0 1 0 8 0a4 4 0 1 0-8 0M10 12l9-9M16 6l3 3M14 8l2 2",
+            Icon::Lock => {
+                "M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM8 11V7a4 4 0 0 1 8 0v4M12 15v2"
+            }
+            Icon::Warning => "M12 3L2 20h20zM12 10v4M12 17h.01",
             Icon::Undo => "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
         }
     }
