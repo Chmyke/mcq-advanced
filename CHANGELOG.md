@@ -23,6 +23,9 @@ section of a version as the notes of its GitHub release, and refuses a version w
   boxes they ticked, and get points per question, partly right answers and missed answers in the
   correction. After handing in, they are told where the file is and what to do with it; practice
   can be taken again, and the revision sheet prints.
+- The scoring reads the same in the settings, the student's instructions and the paper: what a
+  question is worth, a wrong answer's cost out of 20, and whether guessing pays.
+- Results export as `marks.csv` with commas in English and `notes.csv` with semicolons in French.
 
 ## 0.4.0
 
