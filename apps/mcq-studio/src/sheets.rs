@@ -116,8 +116,9 @@ enum EndCode {
     Unknown,
 }
 
-/// The package loaded in Correct: its mode, and for an exam with an end code, that code on
-/// demand, found again from the package and the teacher's key.
+/// A package published from this browser or loaded in Correct: its mode, and for an exam with
+/// an end code, that code found again from the package as soon as the teacher's key is unlocked,
+/// with what to do with it.
 #[component]
 pub fn PackageCodes(
     package: Rc<[u8]>,
@@ -125,27 +126,33 @@ pub fn PackageCodes(
     t: &'static Texts,
 ) -> Element {
     let mut shown = use_signal(|| EndCode::Hidden);
-    let Ok(header) = mcq_crypto::inspect(&package) else {
-        return rsx! {};
-    };
-    let show = {
-        let package = Rc::clone(&package);
-        move |_| {
-            let package = Rc::clone(&package);
-            async move {
-                let Some(teacher) = identity.read().clone() else {
-                    return;
-                };
-                shown.set(EndCode::Finding);
-                platform::next_frame().await;
-                shown.set(
-                    match mcq_crypto::recover_code(&package, &teacher, CodeRole::End) {
-                        Ok(Recovered::Code(code)) => EndCode::Found(code),
-                        _ => EndCode::Unknown,
-                    },
-                );
-            }
+    let header = mcq_crypto::inspect(&package).ok();
+    let has_end_code = header.as_ref().is_some_and(|h| h.has_end_code);
+    // Found again once the key is there: the teacher looking for it should not have to ask.
+    let mut found_for = use_signal(|| None::<Rc<[u8]>>);
+    let find = Rc::clone(&package);
+    use_effect(move || {
+        let Some(teacher) = identity.read().clone() else {
+            return;
+        };
+        if !has_end_code || found_for.peek().as_deref() == Some(&*find) {
+            return;
         }
+        found_for.set(Some(Rc::clone(&find)));
+        let package = Rc::clone(&find);
+        spawn(async move {
+            shown.set(EndCode::Finding);
+            platform::next_frame().await;
+            shown.set(
+                match mcq_crypto::recover_code(&package, &teacher, CodeRole::End) {
+                    Ok(Recovered::Code(code)) => EndCode::Found(code),
+                    _ => EndCode::Unknown,
+                },
+            );
+        });
+    });
+    let Some(header) = header else {
+        return rsx! {};
     };
     rsx! {
         div { class: "package-codes",
@@ -155,14 +162,13 @@ pub fn PackageCodes(
                     Glyph { icon: Icon::Lock }
                     " {t.end_code_line} "
                     match shown() {
-                        EndCode::Hidden => rsx! {
-                            button { r#type: "button", disabled: identity.read().is_none(), onclick: show, "{t.show_end_code}" }
-                        },
+                        EndCode::Hidden => rsx! { span { class: "muted", "{t.end_code_needs_key}" } },
                         EndCode::Finding => rsx! { span { class: "muted", role: "status", "{t.finding_end_code}" } },
                         EndCode::Found(code) => rsx! { strong { class: "mono big code-value", "{code}" } },
                         EndCode::Unknown => rsx! { span { class: "muted", "{t.end_code_unknown}" } },
                     }
                 }
+                p { class: "muted", "{t.end_code_help}" }
             }
         }
     }

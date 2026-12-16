@@ -399,7 +399,11 @@ pub struct Texts {
     pub teacher_sheet_none: &'static str,
     /// In Correct, for an exam with an end code.
     pub end_code_line: &'static str,
-    pub show_end_code: &'static str,
+    /// In place of the end code while no key is unlocked.
+    pub end_code_needs_key: &'static str,
+    /// Publish after a reload: the last publication kept in this browser.
+    pub earlier_title: &'static str,
+    pub earlier_hint: &'static str,
     pub finding_end_code: &'static str,
     pub end_code_unknown: &'static str,
     /// The printed paper and its answer key.
@@ -1081,7 +1085,9 @@ pub static EN: Texts = Texts {
     teacher_sheet_end_when: "give it once every copy is in",
     teacher_sheet_none: "none",
     end_code_line: "End code to give once every copy is in:",
-    show_end_code: "Show",
+    end_code_needs_key: "unlock your key to see it.",
+    earlier_title: "Last publication from this browser",
+    earlier_hint: "Its opening code is on the room sheet you printed. Publishing again makes a new package with new codes: copies of the earlier one are still marked with it in Correct.",
     finding_end_code: "Finding the code...",
     end_code_unknown: "This package was published before version 0.5: its end code is only on your note or teacher sheet.",
     paper_title: "Paper to print",
@@ -1511,7 +1517,9 @@ pub static FR: Texts = Texts {
     teacher_sheet_end_when: "à donner quand toutes les copies sont rendues",
     teacher_sheet_none: "aucun",
     end_code_line: "Code de fin à donner quand toutes les copies sont rendues :",
-    show_end_code: "Afficher",
+    end_code_needs_key: "déverrouillez votre clé pour le voir.",
+    earlier_title: "Dernière publication depuis ce navigateur",
+    earlier_hint: "Son code d'ouverture est sur la fiche de salle imprimée. Publier à nouveau crée un autre paquet avec d'autres codes : les copies du précédent restent notées avec lui dans Corriger.",
     finding_end_code: "Recherche du code...",
     end_code_unknown: "Ce paquet a été publié avant la version 0.5 : son code de fin n'est que sur votre note ou votre fiche enseignant.",
     paper_title: "Sujet papier",

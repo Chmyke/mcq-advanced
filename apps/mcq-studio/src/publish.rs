@@ -230,7 +230,19 @@ pub fn PublishSpace(
         }
     };
 
+    // After a reload nothing was published in this session: the last publication kept in this
+    // browser still gives back its end code, so the teacher does not have to look for it.
+    let earlier = use_resource(|| async {
+        platform::kept_published()
+            .await
+            .and_then(|text| KeptPaper::decode(&text))
+    });
     let last = done.read().clone();
+    let earlier = if last.is_none() {
+        earlier.read().clone().flatten()
+    } else {
+        None
+    };
     let stale = last
         .as_ref()
         .and_then(|d| d.stale(choices, studio.read().revision));
@@ -313,6 +325,14 @@ pub fn PublishSpace(
                 if no_identity { p { id: "publish-why", class: "muted", "{t.publish_needs_identity}" } }
                 if busy() { p { class: "muted", role: "status", "{t.working}" } }
                 if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+            }
+            if let Some(kept) = earlier {
+                section { id: "publish-earlier", class: "card",
+                    h2 { "{t.earlier_title}" }
+                    p { "{t.published} " strong { class: "mono", "{kept.file_name}" } }
+                    crate::sheets::PackageCodes { package: Rc::<[u8]>::from(kept.package.as_slice()), identity, t }
+                    p { class: "muted", "{t.earlier_hint}" }
+                }
             }
             if let Some(last) = last {
                 section { id: "publish-result", class: if stale.is_some() { "card result stale" } else { "card result" },
