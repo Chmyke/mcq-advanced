@@ -67,7 +67,10 @@ Name: "{autodesktop}\MCQ Advanced Studio"; Filename: "{app}\mcq-studio.exe"; Tas
 #endif
 Name: "{autoprograms}\{cm:CandidateName}"; Filename: "{app}\mcq-player.exe"
 Name: "{autodesktop}\{cm:CandidateName}"; Filename: "{app}\mcq-player.exe"; Tasks: desktopicon
+#ifndef Candidate
 [InstallDelete]
-; The candidate program was named "Player" up to 0.5.0: its old shortcuts go.
+; The candidate program was named "Player" up to 0.5.0: the teacher's installer, which installed
+; it, removes its old shortcuts. The candidate's installer never touches the teacher's install.
 Type: files; Name: "{autoprograms}\MCQ Advanced Player.lnk"
 Type: files; Name: "{autodesktop}\MCQ Advanced Player.lnk"
+#endif
