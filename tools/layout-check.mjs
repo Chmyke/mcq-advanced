@@ -3,7 +3,8 @@
 // the rate must sit under the name. The markup is the real one, written by the player's render test
 // `the_correction_markup_is_handed_to_the_layout_check`; the stylesheet is the player's own.
 // The exam's bottom bar (`the_exam_markup_is_handed_to_the_motion_check`) shows icons alone up to
-// 400px, icons and words above, and always fits the window.
+// 400px, icons and words above, and always fits the window. "Hand in" keeps its word at every
+// width: an icon alone was taken for "send a message".
 // Then the Studio's bar and question list, from its own render test (see `studio` below).
 // Run (after `cargo test`): node tools/layout-check.mjs [screenshot.png]
 // The optional screenshot shows the theme lines at phone width with the longest names tried.
@@ -33,7 +34,7 @@ const NAV_WIDTHS = [320, 360, 400, 401, 414, 480, 560, 768, 1280];
 const NAV = `(() => [...document.querySelectorAll('.exam-nav button')].map((b) => {
   const r = b.getBoundingClientRect(), label = b.querySelector('.label');
   return { name: b.getAttribute('aria-label'), words: !!label && getComputedStyle(label).display !== 'none',
-    left: r.left, right: r.right };
+    end: b.classList.contains('end'), left: r.left, right: r.right };
 }))()`;
 
 const PHONE = 560;
@@ -177,8 +178,9 @@ try {
     for (const button of await run(NAV)) {
       const where = `${width}px, bottom bar, "${button.name}"`;
       if (!button.name) failures.push(`${where}: no accessible name`);
-      if (width <= ICONS_ONLY && button.words) failures.push(`${where}: words shown, icon alone expected`);
-      if (width > ICONS_ONLY && !button.words) failures.push(`${where}: words hidden`);
+      if (button.end && !button.words) failures.push(`${where}: "Hand in" without its word`);
+      if (!button.end && width <= ICONS_ONLY && button.words) failures.push(`${where}: words shown, icon alone expected`);
+      if (!button.end && width > ICONS_ONLY && !button.words) failures.push(`${where}: words hidden`);
       if (button.left < -0.5 || button.right > width + 0.5) failures.push(`${where}: leaves the window`);
     }
     const scroll = await run('document.documentElement.scrollWidth');

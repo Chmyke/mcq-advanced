@@ -158,15 +158,21 @@ async function player(page, base, send, dialogs) {
   const hint = await page.run("(document.querySelector('.live .key-hint') || {}).textContent || ''");
   expect(hint.includes("n'a que les réponses A"), `player: a key with no answer says: ${hint}`);
 
-  // Question 5 asks for two answers: one ticked makes it answered like any other, never a hint at
-  // how many are right. The hand-in question lists the unanswered ones, each a way back to it.
+  // Question 5 announces two answers: one ticked makes it answered, and short of a box, on the
+  // question, in the progress and in the hand-in question, which lists every question to look at
+  // again, each a way back to it.
   await page.click("document.querySelectorAll('.exam-segments button')[4]", 'question 5 in the overview');
   await page.click("document.querySelector('.options input[type=checkbox]')", 'one box of question 5');
-  expect((await page.run("document.querySelector('.progress').textContent")).startsWith('1 / 6'),
-    'player: the progress does not count question 5 as answered');
+  const progress = await page.run("document.querySelector('.progress').textContent");
+  expect(progress.startsWith('1 / 6') && progress.includes('incomplètes'),
+    `player: the progress reads ${progress}`);
+  expect((await page.run("document.querySelector('.tick-count.gap').textContent")).startsWith('1 case cochée sur 2'),
+    'player: question 5 does not say one box of two is ticked');
   await page.click("document.getElementById('finish')", 'finish');
   const confirm = await page.run("document.querySelector('.confirm').textContent");
-  expect(confirm.includes('5 sans réponse,') && !confirm.includes('incompl'), `player: the hand-in question miscounts: ${confirm}`);
+  const fewer = await page.run("[...document.querySelectorAll('.fewer-links button')].map((b) => b.textContent).join(',')");
+  expect(confirm.includes('Moins de cases que demandé') && fewer === 'Question 5',
+    `player: the hand-in question does not list question 5 as short: ${confirm}`);
   const listed = await page.run("[...document.querySelectorAll('.unanswered-links button')].map((b) => b.textContent).join(',')");
   expect(listed === 'Question 1,Question 2,Question 3,Question 4,Question 6', `player: the unanswered questions listed are ${listed}`);
   await page.click("document.querySelectorAll('.unanswered-links button')[2]", 'question 3 in the hand-in question');
@@ -186,23 +192,29 @@ async function player(page, base, send, dialogs) {
   await page.waitFor("document.querySelector('.welcome')", 'the welcome screen');
   expect(dialogs() > asked, 'player: leaving during the exam asks nothing');
   await page.waitFor("document.querySelector('.welcome .notice')", 'the unfinished copy notice');
-  expect(await page.run("document.querySelector('.welcome .notice').textContent.includes('in progress')"),
-    'player: the welcome screen does not mention the unfinished copy');
+  expect(await page.run("document.querySelector('.welcome .notice').textContent.includes('Web Check')"),
+    'player: the welcome screen does not name the unfinished copy');
 
-  // The paper was kept on this device: one button takes it back to the identification screen,
-  // which offers to resume without naming anyone.
+  // The paper was kept on this device: its button takes it back to the identification screen,
+  // the name filled in, and that screen offers the copy by name.
   await page.waitFor("document.querySelector('.welcome .resume-paper')", 'the resume button');
   await page.click("document.querySelector('.welcome .resume-paper')", 'resume the kept paper');
   await page.waitFor("document.querySelector('.identify .resume')", 'the copy in progress notice');
   const resume = await page.run("document.querySelector('.identify .resume').textContent");
-  expect(resume.includes('as you did the first time') && !resume.includes('Web Check'),
-    `player: the copy in progress notice reads: ${resume}`);
-  // The name typed again without its capitals, with an accent: the same copy comes back.
-  await page.type("document.getElementById('name')", 'wéb check', 'the name field');
+  expect(resume.includes("Resume Web Check's copy"), `player: the copy in progress notice reads: ${resume}`);
+  expect(await page.run("document.getElementById('name').value") === 'Web Check',
+    'player: resuming from the welcome screen does not fill in the name');
+  // A slip in the name never starts a blank copy in silence: the player asks, and resumes.
+  await page.run("document.getElementById('name').select()");
+  await page.type("document.getElementById('name')", 'wéb chek', 'the name field');
   await page.click("document.querySelector('form.identify button[type=submit]')", 'open the paper');
+  await page.waitFor("document.querySelector('.similar-copy')", 'the close name question');
+  const question = await page.run("document.querySelector('.similar-copy').textContent");
+  expect(question.includes('Web Check') && question.includes('wéb chek'), `player: the close name question reads: ${question}`);
+  await page.click("document.querySelector('.similar-copy button.primary')", 'resume the copy found');
   await page.waitFor("document.querySelector('.intro')", 'the intro screen');
   expect(await page.run("document.querySelector('.intro').textContent.includes('restaurées')"),
-    'player: the copy typed again with other accents and capitals did not resume');
+    'player: the copy chosen from the close name question did not resume');
 }
 
 const server = await serve(site);

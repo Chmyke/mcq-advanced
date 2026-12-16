@@ -5,11 +5,11 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use mcq_crypto::{KeyUnlock, OpeningKind, PackageHeader, SealedResult};
-use mcq_engine::{Session, decode_session, encode_session};
+use mcq_engine::{Session, TickGap, decode_session, encode_session, similar_names};
 use mcq_grade::GradeResult;
 use mcq_model::{Paper, TimeExtension};
 
-use crate::icon::{Icon, IconButton};
+use crate::icon::{Glyph, Icon, IconButton};
 use crate::platform::{self, EVENTS_SCRIPT};
 use crate::render::{self, Opened};
 use crate::review::{ResultAction, ReviewAction, ReviewState};
@@ -85,18 +85,40 @@ pub fn App() -> Element {
     // A letter or digit pressed with no answer behind it, said once, until the next action.
     let mut key_hint = use_signal(|| None::<String>);
     let mut can_share = use_signal(|| false);
-    // A copy of the opened paper is unfinished on this device, under some name.
-    let mut resumable = use_signal(|| false);
+    // The unfinished copies of the opened paper on this device, for "Resume X's copy".
+    let mut resumable = use_signal(Vec::<Session>::new);
     use_effect(move || {
         let paper_id = loaded.read().as_ref().map(|l| l.header.paper_id);
-        resumable.set(false);
+        resumable.set(Vec::new());
         if let Some(id) = paper_id {
             spawn(async move {
                 let saved = platform::saved_sessions(&id).await;
-                resumable.set(unfinished_among(&saved, &id));
+                resumable.set(unfinished_sessions(&saved, &id));
             });
         }
     });
+    // A name typed close to an unfinished copy's: the copy found and the name typed, until the
+    // student says which.
+    let mut similar = use_signal(|| None::<(Session, String)>);
+    // What the last save or share did ("File downloaded: ..."), until the next one.
+    let mut save_message = use_signal(|| None::<String>);
+    let mut erase_asking = use_signal(|| false);
+    // The window was left and the student came back: how many times in all, said once.
+    let mut away_note = use_signal(|| None::<u32>);
+    // The mark of the practice attempt before this one, shown when taking it again.
+    let mut previous_mark = use_signal(|| None::<String>);
+    let begin = Begin {
+        opened,
+        session,
+        sealed,
+        stage,
+        resumed,
+        copy_saved,
+        erased,
+        similar,
+        save_message,
+        erase_asking,
+    };
     // Grades the handed-in copy with the unlocked key and opens the correction; false when the
     // key stays locked.
     let mut open_correction = move |unlock: KeyUnlock| -> bool {
@@ -121,7 +143,7 @@ pub fn App() -> Element {
             })
             .collect();
         let result = mcq_grade::grade(&full, &copy_answers, s.elapsed_seconds, s.extension);
-        review.set(ReviewState::default());
+        review.set(ReviewState::opening(&s, &result));
         shared.set(None);
         let formulas = opened
             .read()
@@ -258,6 +280,10 @@ pub fn App() -> Element {
                 "back" => {
                     s.focus_back(away().unwrap_or(0));
                     away.set(None);
+                    // Said on return, so leaving is never a silent mystery on the copy.
+                    if stage() == Stage::Exam && s.focus_losses > 0 {
+                        away_note.set(Some(s.focus_losses));
+                    }
                     save(s);
                 }
                 key if stage() == Stage::Exam => {
@@ -266,7 +292,8 @@ pub fn App() -> Element {
                     match key {
                         "ArrowRight" | "PageDown" | "Enter" => s.next(),
                         "ArrowLeft" | "PageUp" => s.previous(),
-                        "m" | "M" | " " => s.toggle_flag(),
+                        // WHY not Space: it also scrolls, and flagged questions by accident.
+                        "m" | "M" => s.toggle_flag(),
                         other => {
                             // A to Z as printed next to the options, or their numbers.
                             let letter = match other.as_bytes() {
@@ -343,8 +370,11 @@ pub fn App() -> Element {
                 {render::unfinished_papers(
                     &unfinished.read().iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
                     t,
-                    EventHandler::new(move |i: usize| {
-                        let Some(paper) = unfinished.read().get(i).map(|(id, _)| id.clone()) else { return };
+                    EventHandler::new(move |(i, k): (usize, usize)| {
+                        let Some((paper, who)) = unfinished.read().get(i).map(|(id, p)| {
+                            (id.clone(), p.names.get(k).cloned().unwrap_or_default())
+                        }) else { return };
+                        name.set(who);
                         spawn(async move {
                             match platform::kept_paper(&paper).await {
                                 Some(bytes) => open_package(bytes),
@@ -368,6 +398,37 @@ pub fn App() -> Element {
             } else {
                 t.opening_code
             };
+            let resume_names: Vec<String> = resumable
+                .read()
+                .iter()
+                .map(|s| s.student_name.clone())
+                .collect();
+            let question = similar().map(|(found, typed)| {
+                let found_name = found.student_name.clone();
+                let resume_package = Rc::clone(&package);
+                let new_package = Rc::clone(&package);
+                let typed_again = typed.clone();
+                let shown_name = found.student_name.clone();
+                render::similar_copy_question(
+                    &shown_name,
+                    &typed,
+                    t,
+                    EventHandler::new(move |()| {
+                        name.set(found_name.clone());
+                        let package = Rc::clone(&resume_package);
+                        let who = found_name.clone();
+                        spawn(async move { begin_copy(begin, package, who, Start::Ask).await });
+                    }),
+                    EventHandler::new(move |()| {
+                        let package = Rc::clone(&new_package);
+                        let who = typed_again.clone();
+                        let earlier = Box::new(found.clone());
+                        spawn(async move {
+                            begin_copy(begin, package, who, Start::NewAfter(earlier)).await
+                        });
+                    }),
+                )
+            });
             rsx! {
                 form { class: "identify card",
                     onsubmit: move |evt: FormEvent| {
@@ -383,8 +444,6 @@ pub fn App() -> Element {
                             error.set(Some(texts.wrong_code));
                             return;
                         };
-                        let paper_id = paper.header.paper_id;
-                        let fresh = Session::new(&paper.paper, paper_id, &typed_name);
                         let (chosen, offered) =
                             interface_for(&paper.paper.lang, &paper.paper.languages, asked());
                         lang.set(chosen);
@@ -392,40 +451,7 @@ pub fn App() -> Element {
                         opened.set(Some(Rc::new(paper)));
                         error.set(None);
                         spawn(async move {
-                            let key = platform::save_key(&paper_id, &fresh.student_name);
-                            let legacy = platform::legacy_save_key(&paper_id, &fresh.student_name);
-                            let count = fresh.items.len();
-                            let mut found = load_session(&key, &paper_id, count).await.map(|s| (s, key.clone()));
-                            // A copy saved before accents were ignored, under its name in capitals.
-                            if found.is_none() && legacy != key {
-                                found = load_session(&legacy, &paper_id, count).await.map(|s| (s, legacy.clone()));
-                            }
-                            let restored = match found {
-                                Some((mut s, at)) => {
-                                    // The time the page stayed closed counts, and shows on the copy.
-                                    s.reopened_after(platform::seconds_since_stamp(&at).await);
-                                    save(&s);
-                                    if at != key {
-                                        move_legacy_copy(&s, &at).await;
-                                    }
-                                    Some(s)
-                                }
-                                None => None,
-                            };
-                            resumed.set(restored.is_some());
-                            let title = paper_title(opened);
-                            copy_saved.set(false);
-                            erased.set(false);
-                            let current = restored.unwrap_or(fresh);
-                            let done = current.submitted;
-                            if !done {
-                                platform::remember_in_progress(&key, &title).await;
-                            }
-                            session.set(Some(current));
-                            stage.set(if done { Stage::Submitted } else { Stage::Intro });
-                            // Kept until the answers are erased or a newer copy of the paper
-                            // replaces it: an unfinished copy resumes from the welcome screen.
-                            platform::keep_paper(&paper_id, &package.bytes).await;
+                            begin_copy(begin, package, typed_name, Start::Ask).await;
                         });
                     },
                     div { class: "fingerprint",
@@ -434,7 +460,14 @@ pub fn App() -> Element {
                         p { class: "muted", "{t.fingerprint_hint}" }
                     }
                     if package.header.practice { p { class: "notice", "{t.practice_notice}" } }
-                    if resumable() { {render::resume_notice(opening, t)} }
+                    if !resume_names.is_empty() {
+                        {render::resume_notice(opening, &resume_names, t, EventHandler::new(move |i: usize| {
+                            if let Some(who) = resumable.read().get(i).map(|s| s.student_name.clone()) {
+                                name.set(who);
+                                similar.set(None);
+                            }
+                        }))}
+                    }
                     label { r#for: "name", "{t.your_name}" }
                     input {
                         id: "name", r#type: "text", autocomplete: "name", autofocus: true,
@@ -452,6 +485,7 @@ pub fn App() -> Element {
                         }
                     }
                     if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+                    {question}
                     button { class: "primary", r#type: "submit", "{t.open_paper}" }
                 }
             }
@@ -466,7 +500,21 @@ pub fn App() -> Element {
                 .map_or((TimeExtension::None, true), |s| {
                     (s.extension, s.elapsed_seconds > 0 || s.submitted)
                 });
-            render::intro(
+            // The student asked for a language the paper does not offer: said in theirs.
+            let forced = (lang() != asked() && !choices.read().contains(&asked())).then(|| {
+                let theirs = asked().texts();
+                let at = Lang::ALL.iter().position(|l| *l == lang()).unwrap_or(0);
+                (
+                    asked().tag(),
+                    crate::texts::fill(
+                        theirs.lang_forced,
+                        &[("lang", theirs.lang_names[at].to_string())],
+                    ),
+                )
+            });
+            let previous = previous_mark()
+                .map(|mark| crate::texts::fill(t.previous_attempt, &[("mark", mark)]));
+            let intro = render::intro(
                 &o.paper,
                 &o.formulas,
                 &o.header,
@@ -485,7 +533,14 @@ pub fn App() -> Element {
                         }
                     }),
                 },
-            )
+            );
+            rsx! {
+                if let Some((tag, text)) = forced {
+                    p { class: "notice lang-forced", lang: tag, Glyph { icon: Icon::Info } " {text}" }
+                }
+                if let Some(line) = previous { p { class: "notice previous-attempt", "{line}" } }
+                {intro}
+            }
         }
         Stage::Exam | Stage::Confirm => {
             let Some(o) = opened.read().as_ref().map(Rc::clone) else {
@@ -501,6 +556,19 @@ pub fn App() -> Element {
             let answered = s.answered_count();
             let flagged = s.flagged_count();
             let current = s.current;
+            let fewer = s.tick_gaps(&o.paper, TickGap::Fewer).len();
+            let more = s.tick_gaps(&o.paper, TickGap::More).len();
+            let mut progress = format!("{answered} / {total} {}", t.answered);
+            for (n, template) in [(fewer, t.progress_fewer), (more, t.progress_more)] {
+                if n > 0 {
+                    progress = format!(
+                        "{progress}, {}",
+                        crate::texts::fill(template, &[("n", n.to_string())])
+                    );
+                }
+            }
+            let extension = render::extension_line(s.extension, s.limit_seconds(&o.paper), t);
+            let exam = !o.header.practice;
             let question_element = s.current_item().and_then(|item| {
                 let question = o.paper.question(&item.question_id)?;
                 let paper = Rc::clone(&o);
@@ -546,16 +614,31 @@ pub fn App() -> Element {
                     h1 { class: "sr-only", "{o.paper.title}" }
                     div { class: "status-bar",
                         {render::clock(&status, s.elapsed_seconds, t)}
-                        span { class: "progress", "{answered} / {total} {t.answered}" }
+                        span { class: "progress", "{progress}" }
+                        if let Some(extension) = extension { span { class: "extension-chip", "{extension}" } }
                     }
-                    {render::segments(&s, gauge.map(|g| g.time_fraction), t, EventHandler::new(move |i: usize| { key_hint.set(None); go_to(session, i); }))}
+                    {render::segments(&s, &o.paper, gauge.map(|g| g.time_fraction), t, EventHandler::new(move |i: usize| { key_hint.set(None); go_to(session, i); }))}
                     if let Some(gauge) = gauge { {render::pace_view(&gauge, t)} }
                     // Always in the page, so screen readers announce what appears inside it.
                     div { class: "live", role: "status",
                         if status.overtime_seconds > 0 {
-                            p { class: "notice warn", "{t.time_up}" }
+                            div { class: "notice urgent time-up",
+                                p { Glyph { icon: Icon::Warning } " {t.time_up}" }
+                                if stage() == Stage::Exam {
+                                    button { class: "primary", onclick: move |_| open_confirm(stage), "{t.finish}" }
+                                }
+                            }
+                        } else if status.last_minute {
+                            p { class: "notice urgent", Glyph { icon: Icon::Warning } " {t.last_minute}" }
                         } else if status.final_warning {
-                            p { class: "notice warn", "{t.final_warning}" }
+                            p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.final_warning}" }
+                        }
+                        if let Some(n) = away_note() {
+                            p { class: "notice away-back",
+                                {crate::texts::fill(t.away_back, &[("n", n.to_string())])}
+                                " "
+                                IconButton { class: "link", icon: Icon::Close, label: t.close, onclick: move |_| away_note.set(None) }
+                            }
                         }
                         if let Some(message) = notice() {
                             p { class: "notice",
@@ -570,7 +653,7 @@ pub fn App() -> Element {
                     if stage() == Stage::Confirm {
                         div { class: "confirm card", role: "dialog", "aria-labelledby": "confirm-title",
                             h2 { id: "confirm-title", tabindex: "-1", "{t.confirm_title}" }
-                            {render::hand_in_summary(&s, t, EventHandler::new(move |i: usize| { go_to(session, i); stage.set(Stage::Exam); }))}
+                            {render::hand_in_summary(&s, &o.paper, &status, exam, t, EventHandler::new(move |i: usize| { go_to(session, i); stage.set(Stage::Exam); }))}
                             div { class: "nav",
                                 button { onclick: move |_| close_confirm(stage), "{t.keep_working}" }
                                 button { class: "primary",
@@ -622,7 +705,12 @@ pub fn App() -> Element {
             let has_end_code = o.header.has_end_code;
             let file_name = copy_file_name(session);
             let mut show = move |()| {
+                let texts = lang().texts();
                 let typed = end_code();
+                if !practice && typed.trim().is_empty() {
+                    error.set(Some(texts.end_code_empty));
+                    return;
+                }
                 let unlock = if practice {
                     KeyUnlock::Practice
                 } else {
@@ -631,63 +719,72 @@ pub fn App() -> Element {
                 if open_correction(unlock) {
                     error.set(None);
                 } else {
-                    error.set(Some(lang().texts().wrong_code));
+                    error.set(Some(if practice {
+                        texts.wrong_code
+                    } else {
+                        texts.wrong_end_code
+                    }));
                 }
             };
-            let saved_line =
-                crate::texts::fill(t.saved_to, &[("file", platform::file_name(&file_name))]);
             // An exam's copy reaches the teacher only as a file: saving it comes first.
             let has_copy = sealed.read().is_some();
             let ready = practice || !has_copy || copy_saved();
+            let end_form = ready && !erased() && !practice && has_end_code;
+            let handed = render::HandedIn {
+                saved: copy_saved(),
+                file: platform::file_name(&file_name),
+                desktop: cfg!(feature = "desktop"),
+                message: save_message(),
+            };
+            let on_save = EventHandler::new(move |()| {
+                if let Some(message) = save_sealed(sealed, session, lang().texts()) {
+                    copy_saved.set(true);
+                    save_message.set(Some(message));
+                }
+            });
+            let on_share = EventHandler::new(move |()| {
+                let bytes = sealed.read().as_ref().map(|r| b64::encode(&r.bytes));
+                let file = copy_file_name(session);
+                spawn(async move {
+                    let Some(bytes) = bytes else { return };
+                    let texts = lang().texts();
+                    let outcome = if can_share() {
+                        platform::share_file(&file, &bytes).await
+                    } else {
+                        platform::Shared::Failed
+                    };
+                    match outcome {
+                        platform::Shared::Sent => {
+                            copy_saved.set(true);
+                            save_message.set(Some(texts.share_done.to_string()));
+                        }
+                        platform::Shared::Cancelled => {}
+                        // No share sheet here: the copy is saved instead, and said so.
+                        _ => {
+                            if platform::save_file(&file, &bytes) {
+                                copy_saved.set(true);
+                                let done = crate::texts::fill(
+                                    texts.downloaded,
+                                    &[("file", platform::file_name(&file))],
+                                );
+                                save_message.set(Some(format!("{} {done}", texts.share_fallback)));
+                            }
+                        }
+                    }
+                });
+            });
             rsx! {
                 section { class: "submitted card",
                     h1 { "{t.submitted_title}" }
                     if has_copy {
-                        if !copy_saved() { p { class: "notice warn", "{t.not_sent_yet}" } }
-                        button { class: if copy_saved() { "" } else { "primary" },
-                            onclick: move |_| {
-                                if let Some(r) = sealed.read().as_ref() {
-                                    platform::download(&file_name, &b64::encode(&r.bytes));
-                                    copy_saved.set(true);
-                                }
-                            },
-                            "{t.save_copy}"
-                        }
-                        if can_share() {
-                            button {
-                                onclick: {
-                                    let file_name = file_name.clone();
-                                    move |_| {
-                                        let bytes = sealed.read().as_ref().map(|r| b64::encode(&r.bytes));
-                                        let file_name = file_name.clone();
-                                        async move {
-                                            if let Some(bytes) = bytes
-                                                && platform::share_file(&file_name, &bytes).await == platform::Shared::Sent
-                                            {
-                                                copy_saved.set(true);
-                                            }
-                                        }
-                                    }
-                                },
-                                "{t.share_copy}"
-                            }
-                        }
-                        if copy_saved() {
-                            p { class: "notice", role: "status",
-                                "{saved_line}"
-                                // A phone without the share sheet downloads in silence: say where.
-                                // The desktop program asked where to save, so it needs no word.
-                                if !can_share() && !cfg!(feature = "desktop") {
-                                    " {t.saved_in_downloads}"
-                                }
-                            }
-                        }
+                        if !copy_saved() { p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.not_sent_yet}" } }
+                        {render::handed_in_steps(&handed, t, on_save, on_share)}
                     }
                     if ready && !erased() {
                         if practice {
-                            button { onclick: move |_| show(()), "{t.show_correction}" }
+                            button { class: "primary", onclick: move |_| show(()), "{t.show_correction}" }
                         } else if has_end_code {
-                            form {
+                            form { class: "end-code",
                                 onsubmit: move |evt: FormEvent| {
                                     evt.prevent_default();
                                     show(());
@@ -695,9 +792,11 @@ pub fn App() -> Element {
                                 label { r#for: "end", "{t.end_code}" }
                                 input { id: "end", r#type: "text", class: "mono", autocomplete: "off",
                                     placeholder: "{t.code_placeholder}", value: "{end_code}",
+                                    "aria-describedby": "end-hint",
                                     oninput: move |e| end_code.set(e.value()),
                                 }
-                                p { class: "muted", "{t.end_code_hint}" }
+                                p { id: "end-hint", class: "muted", "{t.end_code_hint}" }
+                                if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
                                 button { r#type: "submit", "{t.show_correction}" }
                             }
                         }
@@ -706,8 +805,11 @@ pub fn App() -> Element {
                         if erased() {
                             p { class: "notice", role: "status", "{t.erased}" }
                         } else {
-                            button { class: "link",
-                                onclick: move |_| {
+                            {render::erase_control(
+                                erase_asking(),
+                                t,
+                                EventHandler::new(move |()| erase_asking.set(true)),
+                                EventHandler::new(move |()| {
                                     if let Some(s) = session.read().as_ref() {
                                         let key = platform::save_key(&s.paper_id, &s.student_name);
                                         let paper = platform::hex(&s.paper_id);
@@ -716,14 +818,16 @@ pub fn App() -> Element {
                                             unfinished.set(unfinished_copies().await);
                                         });
                                     }
+                                    erase_asking.set(false);
                                     erased.set(true);
-                                },
-                                "{t.erase_copy}"
-                            }
-                            p { class: "muted", "{t.erase_hint}" }
+                                }),
+                                EventHandler::new(move |()| erase_asking.set(false)),
+                            )}
                         }
                     }
-                    if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+                    if !end_form {
+                        if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+                    }
                 }
                 {render::editor_link(&source.read(), t)}
             }
@@ -745,16 +849,30 @@ pub fn App() -> Element {
                 let g = Rc::clone(&g);
                 let s = s.clone();
                 EventHandler::new(move |action: ReviewAction| match action {
+                    ReviewAction::PrintSheet => {
+                        // Printed in the light theme whatever the screen's: paper is white.
+                        let _ = document::eval(
+                            "const a = document.querySelector('.app'); const was = a.dataset.theme; \
+                             a.dataset.theme = 'light'; \
+                             setTimeout(() => { window.print(); a.dataset.theme = was; }, 0);",
+                        );
+                    }
                     ReviewAction::DownloadSheet => {
-                        let sheet = crate::review::revision_markdown(
+                        let texts = lang().texts();
+                        let page = crate::review::revision_page(
                             &g.full,
                             &s,
                             &g.result,
-                            lang().texts(),
+                            texts,
+                            &g.formulas,
                         );
-                        let name =
-                            format!("{} - {}.md", s.student_name, lang().texts().sheet_title);
-                        platform::download(&name, &b64::encode(sheet.as_bytes()));
+                        let name = format!("{} - {}.html", s.student_name, texts.sheet_title);
+                        if platform::save_file(&name, &b64::encode(page.as_bytes())) {
+                            save_message.set(Some(crate::texts::fill(
+                                texts.downloaded,
+                                &[("file", platform::file_name(&name))],
+                            )));
+                        }
                     }
                     other => {
                         review.write().apply(other, &s, &g.result);
@@ -766,13 +884,45 @@ pub fn App() -> Element {
                 has_copy: sealed.read().is_some(),
                 can_share: shareable(),
                 shared: shared(),
+                practice: o.header.practice,
+                saved: save_message(),
             };
             let act = EventHandler::new(move |action: ResultAction| match action {
                 ResultAction::SaveCopy => {
-                    if let Some(r) = sealed.read().as_ref() {
-                        platform::download(&copy_file_name(session), &b64::encode(&r.bytes));
+                    if let Some(message) = save_sealed(sealed, session, lang().texts()) {
                         copy_saved.set(true);
+                        save_message.set(Some(message));
                     }
+                }
+                ResultAction::Retry => {
+                    let Some(o) = opened.read().as_ref().map(Rc::clone) else {
+                        return;
+                    };
+                    let Some(old) = session.read().clone() else {
+                        return;
+                    };
+                    previous_mark.set(graded.read().as_ref().map(|g| {
+                        crate::review::mark_text(
+                            crate::review::mark_on_20(&g.result),
+                            lang().texts(),
+                        )
+                    }));
+                    let fresh = Session::new(&o.paper, old.paper_id, &old.student_name);
+                    save(&fresh);
+                    let key = platform::save_key(&old.paper_id, &old.student_name);
+                    let title = o.paper.title.clone();
+                    spawn(async move {
+                        platform::remember_in_progress(&key, &title).await;
+                        unfinished.set(unfinished_copies().await);
+                    });
+                    session.set(Some(fresh));
+                    sealed.set(None);
+                    graded.set(None);
+                    copy_saved.set(false);
+                    save_message.set(None);
+                    resumed.set(false);
+                    review.set(ReviewState::default());
+                    stage.set(Stage::Intro);
                 }
                 ResultAction::Share => {
                     spawn(async move {
@@ -786,9 +936,13 @@ pub fn App() -> Element {
                     });
                 }
             });
+            let sheet_message = if state.sheet { save_message() } else { None };
             rsx! {
-                {crate::review::result_actions(&actions, t, act)}
-                {crate::review::review_screen(&g.full, &s, &g.result, &state, t, content, on)}
+                if let Some(message) = sheet_message {
+                    p { class: "notice saved-message", role: "status", Glyph { icon: Icon::Check } " {message}" }
+                }
+                {crate::review::review_screen_with(&g.full, &s, &g.result, &state, t, content, on,
+                    crate::review::result_actions(&actions, t, act))}
                 {render::editor_link(&source.read(), t)}
             }
         }
@@ -810,12 +964,17 @@ pub fn App() -> Element {
                         onclick: move |_| text_scale.set(text_scale().saturating_sub(10).max(80)) }
                     IconButton { icon: Icon::TextLarger, label: t.larger_short, tip: t.text_larger,
                         onclick: move |_| text_scale.set((text_scale() + 10).min(160)) }
-                    IconButton { icon: Icon::Keyboard, label: t.shortcuts_short, tip: t.shortcuts, aria_pressed: "{shortcuts()}",
+                    IconButton { class: "shortcuts", icon: Icon::Keyboard, label: t.shortcuts_short,
+                        tip: if shortcuts() { t.shortcuts_on_tip } else { t.shortcuts_off_tip }, aria_pressed: "{shortcuts()}",
                         onclick: move |_| shortcuts.set(!shortcuts()) }
                     if let Some(next) = next_lang {
                         button { "aria-label": "{t.language_name}", title: "{t.language_name}",
                             lang: next.tag(),
-                            onclick: move |_| lang.set(next),
+                            // The student's pick is kept when the next paper offers it.
+                            onclick: move |_| {
+                                lang.set(next);
+                                asked.set(next);
+                            },
                             {next.tag().to_ascii_uppercase()}
                         }
                     }
@@ -826,28 +985,21 @@ pub fn App() -> Element {
     }
 }
 
-/// The paper's title once open, empty before.
-fn paper_title(opened: Signal<Option<Rc<Opened>>>) -> String {
-    opened
-        .read()
-        .as_ref()
-        .map(|o| o.paper.title.clone())
-        .unwrap_or_default()
-}
-
 /// The papers with a copy noted unfinished on this device, while that copy is still there and
 /// not handed in; the notes of the others are dropped.
 async fn unfinished_copies() -> Vec<(String, render::UnfinishedPaper)> {
     let noted = platform::in_progress().await;
     let mut still = Vec::new();
+    let mut names: Vec<(String, String)> = Vec::new();
     for entry in &noted {
         let open = platform::storage_get(&entry.key)
             .await
             .and_then(|text| b64::decode(&text))
             .and_then(|bytes| decode_session(&bytes).ok())
-            .is_some_and(|s| !s.submitted);
-        if open {
+            .filter(|s| !s.submitted);
+        if let Some(s) = open {
             still.push(entry.clone());
+            names.push((entry.paper().to_string(), s.student_name));
         }
     }
     if still != noted {
@@ -858,7 +1010,12 @@ async fn unfinished_copies() -> Vec<(String, render::UnfinishedPaper)> {
         .into_iter()
         .map(|(paper, title)| {
             let kept = kept.contains(&paper);
-            (paper, render::UnfinishedPaper { title, kept })
+            let names = names
+                .iter()
+                .filter(|(p, _)| *p == paper)
+                .map(|(_, n)| n.clone())
+                .collect();
+            (paper, render::UnfinishedPaper { title, kept, names })
         })
         .collect()
 }
@@ -894,13 +1051,129 @@ async fn erase_copy(key: &str, paper: &str) {
     }
 }
 
+/// The sessions saved for `paper_id` (as stored, base 64) not handed in yet.
+pub fn unfinished_sessions(saved: &[String], paper_id: &[u8; 16]) -> Vec<Session> {
+    saved
+        .iter()
+        .filter_map(|text| b64::decode(text))
+        .filter_map(|bytes| decode_session(&bytes).ok())
+        .filter(|s| s.paper_id == *paper_id && !s.submitted)
+        .collect()
+}
+
 /// True when one of the sessions saved for `paper_id` (as stored, base 64) is not handed in.
 pub fn unfinished_among(saved: &[String], paper_id: &[u8; 16]) -> bool {
-    saved.iter().any(|text| {
-        b64::decode(text)
-            .and_then(|bytes| decode_session(&bytes).ok())
-            .is_some_and(|s| s.paper_id == *paper_id && !s.submitted)
-    })
+    !unfinished_sessions(saved, paper_id).is_empty()
+}
+
+/// The signals a copy is opened with, from the name form or the close-name question.
+#[derive(Clone, Copy)]
+struct Begin {
+    opened: Signal<Option<Rc<Opened>>>,
+    session: Signal<Option<Session>>,
+    sealed: Signal<Option<SealedResult>>,
+    stage: Signal<Stage>,
+    resumed: Signal<bool>,
+    copy_saved: Signal<bool>,
+    erased: Signal<bool>,
+    similar: Signal<Option<(Session, String)>>,
+    save_message: Signal<Option<String>>,
+    erase_asking: Signal<bool>,
+}
+
+/// How a name with no copy of its own starts.
+enum Start {
+    /// Asks first when an unfinished copy bears a close name.
+    Ask,
+    /// A new copy, chosen over the unfinished one given: its time comes along.
+    NewAfter(Box<Session>),
+}
+
+/// Opens the copy of `typed_name` on the opened paper: the saved one if any (its closed time
+/// counted), else a new one, unless a copy under a close name waits for the student's answer.
+/// WHY ask: a name retyped with a slip silently started a blank copy, with the time back.
+async fn begin_copy(mut b: Begin, package: Rc<Loaded>, typed_name: String, start: Start) {
+    let Some(paper) = b.opened.peek().as_ref().map(Rc::clone) else {
+        return;
+    };
+    let paper_id = paper.header.paper_id;
+    let mut fresh = Session::new(&paper.paper, paper_id, &typed_name);
+    let key = platform::save_key(&paper_id, &fresh.student_name);
+    let legacy = platform::legacy_save_key(&paper_id, &fresh.student_name);
+    let count = fresh.items.len();
+    let mut found = load_session(&key, &paper_id, count)
+        .await
+        .map(|s| (s, key.clone()));
+    // A copy saved before accents were ignored, under its name in capitals.
+    if found.is_none() && legacy != key {
+        found = load_session(&legacy, &paper_id, count)
+            .await
+            .map(|s| (s, legacy.clone()));
+    }
+    let restored = match found {
+        Some((mut s, at)) => {
+            // The time the page stayed closed counts, and shows on the copy.
+            s.reopened_after(platform::seconds_since_stamp(&at).await);
+            save(&s);
+            if at != key {
+                move_legacy_copy(&s, &at).await;
+            }
+            Some(s)
+        }
+        None => None,
+    };
+    if restored.is_none() {
+        match start {
+            Start::Ask => {
+                let saved = platform::saved_sessions(&paper_id).await;
+                let close = unfinished_sessions(&saved, &paper_id)
+                    .into_iter()
+                    .find(|s| similar_names(&s.student_name, &fresh.student_name));
+                if let Some(other) = close {
+                    b.similar.set(Some((other, fresh.student_name.clone())));
+                    return;
+                }
+            }
+            Start::NewAfter(earlier) => {
+                fresh.take_time_from(&earlier);
+                save(&fresh);
+            }
+        }
+    }
+    b.similar.set(None);
+    b.resumed.set(restored.is_some());
+    b.copy_saved.set(false);
+    b.erased.set(false);
+    b.save_message.set(None);
+    b.erase_asking.set(false);
+    let current = restored.unwrap_or(fresh);
+    let done = current.submitted;
+    if done {
+        // Reopened after handing in: sealed again, so the copy can be saved again.
+        let copy = current.clone().submit();
+        b.sealed
+            .set(mcq_crypto::seal_result(&paper.header, &copy, &mut platform::rng()).ok());
+    } else {
+        platform::remember_in_progress(&key, &paper.paper.title).await;
+    }
+    b.session.set(Some(current));
+    b.stage
+        .set(if done { Stage::Submitted } else { Stage::Intro });
+    // Kept until the answers are erased or a newer copy of the paper replaces it: an
+    // unfinished copy resumes from the welcome screen.
+    platform::keep_paper(&paper_id, &package.bytes).await;
+}
+
+/// Saves the sealed copy as a file; the words to say it, or nothing when it did not go out.
+fn save_sealed(
+    sealed: Signal<Option<SealedResult>>,
+    session: Signal<Option<Session>>,
+    t: &Texts,
+) -> Option<String> {
+    let bytes = sealed.read().as_ref().map(|r| b64::encode(&r.bytes))?;
+    let file = copy_file_name(session);
+    platform::save_file(&file, &bytes)
+        .then(|| crate::texts::fill(t.downloaded, &[("file", platform::file_name(&file))]))
 }
 
 /// The seconds a `tick:<n>` message of the page carries; `None` for any other message.

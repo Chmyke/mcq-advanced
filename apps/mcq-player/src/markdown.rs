@@ -26,8 +26,24 @@ fn safe_events(text: &str) -> impl Iterator<Item = Event<'_>> {
         _ if in_image > 0 => None,
         // Lines typed one under the other stay one under the other, as on Discord.
         Event::SoftBreak => Some(Event::HardBreak),
+        Event::Text(prose) => Some(Event::Text(keep_marks_attached(&prose).into())),
         other => Some(other),
     })
+}
+
+/// French puts a space before `?`, `!`, `;` and `:`: made unbreakable, the mark never starts a
+/// line alone on a phone. Other languages rarely write that space, where it changes nothing.
+pub fn keep_marks_attached(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            (' ', Some('?' | '!' | ';')) => out.push('\u{202f}'),
+            (' ', Some(':')) => out.push('\u{a0}'),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Marks where a formula goes while Markdown renders the prose around it. Private-use characters
@@ -154,6 +170,15 @@ mod tests {
         // Prices stay prices; an escaped dollar loses its backslash.
         assert_eq!(super::inline(r"From \$5 to $10", &f), "From $5 to $10");
         assert_eq!(super::inline("`$x_1$`", &f), "<code>$x_1$</code>");
+    }
+
+    #[test]
+    fn a_question_mark_never_starts_a_line_alone() {
+        assert_eq!(
+            inline("Combien vaut x ? Voici : `a ?`"),
+            "Combien vaut x\u{202f}? Voici\u{a0}: <code>a ?</code>"
+        );
+        assert_eq!(inline("What? Yes!"), "What? Yes!");
     }
 
     #[test]

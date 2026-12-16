@@ -8,9 +8,9 @@ use dioxus::prelude::*;
 use mcq_crypto::PackageHeader;
 use mcq_engine::{Session, format_duration};
 use mcq_grade::{GradeResult, MIN_DIAGNOSTIC_QUESTIONS, Mastery, Status};
-use mcq_model::{Block, Level, Paper};
+use mcq_model::{Block, Paper};
 
-use crate::icon::{Icon, IconButton};
+use crate::icon::{Glyph, Icon, IconButton};
 use crate::markdown;
 use crate::render::{self, Content};
 use crate::texts::Texts;
@@ -22,43 +22,62 @@ pub fn correction_on_hand_in(header: &PackageHeader) -> bool {
     header.practice
 }
 
-/// What the bar above the correction offers.
+/// What the bar of the correction offers, under the mark.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ResultActions {
-    /// A sealed copy exists and can be saved.
+    /// A sealed copy exists and can be saved (again).
     pub has_copy: bool,
     /// The paper came from a link that others can open.
     pub can_share: bool,
     /// What the last share did, read out to the student.
     pub shared: Option<&'static str>,
+    /// A practice paper: it can be taken again.
+    pub practice: bool,
+    /// What the last save did ("File downloaded: ..."), read out to the student.
+    pub saved: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultAction {
     SaveCopy,
     Share,
+    /// Practice only: the answers go, the paper starts again.
+    Retry,
 }
 
-/// The bar above the correction: save the result, share the paper. Nothing when neither applies.
+/// The bar of the correction: save the copy again, take a practice paper again, share the paper.
+/// Nothing when none applies. Saving is secondary here: the copy was saved after handing in.
 pub fn result_actions(
     actions: &ResultActions,
     t: &'static Texts,
     on: EventHandler<ResultAction>,
 ) -> Element {
-    if !actions.has_copy && !actions.can_share {
+    if !actions.has_copy && !actions.can_share && !actions.practice {
         return rsx! {};
     }
+    let status = actions
+        .saved
+        .clone()
+        .or_else(|| actions.shared.map(str::to_string))
+        .unwrap_or_default();
     rsx! {
         div { class: "result-actions card", role: "group", "aria-label": "{t.result_actions}",
             div { class: "result-buttons",
+                if actions.practice {
+                    IconButton { class: "primary", icon: Icon::Undo, label: t.retry, tip: t.retry, shown: true,
+                        onclick: move |_| on.call(ResultAction::Retry) }
+                }
                 if actions.has_copy {
-                    button { class: "primary", onclick: move |_| on.call(ResultAction::SaveCopy), "{t.save_result}" }
+                    IconButton { icon: Icon::Download, label: t.save_again, tip: t.save_again, shown: true,
+                        onclick: move |_| on.call(ResultAction::SaveCopy) }
                 }
                 if actions.can_share {
-                    IconButton { icon: Icon::Share, label: t.share_short, tip: t.share_paper, onclick: move |_| on.call(ResultAction::Share) }
+                    IconButton { icon: Icon::Share, label: t.share_short, tip: t.share_paper, shown: true,
+                        onclick: move |_| on.call(ResultAction::Share) }
                 }
             }
-            p { class: "muted", role: "status", {actions.shared.unwrap_or_default()} }
+            if actions.practice { p { class: "muted", "{t.retry_hint}" } }
+            p { class: "muted", role: "status", "{status}" }
         }
     }
 }
@@ -81,6 +100,8 @@ pub struct ReviewState {
     pub position: usize,
     /// Session indices the student marked as understood.
     pub understood: BTreeSet<usize>,
+    /// The printable revision sheet is open instead of the correction.
+    pub sheet: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +111,13 @@ pub enum ReviewAction {
     Go(usize),
     Previous,
     Next,
-    /// Marks the question understood and moves on.
+    /// Marks the question understood and moves on; pressed again, unmarks it.
     Understood,
+    OpenSheet,
+    CloseSheet,
+    /// The caller prints the open sheet.
+    PrintSheet,
+    /// The caller downloads the sheet as a page.
     DownloadSheet,
 }
 
@@ -122,6 +148,20 @@ pub fn indices(session: &Session, result: &GradeResult, filter: Filter) -> Vec<u
 }
 
 impl ReviewState {
+    /// Where a correction opens: on the mistakes, or on every question when there is none, so
+    /// a perfect copy never lands on an empty list.
+    pub fn opening(session: &Session, result: &GradeResult) -> Self {
+        let filter = if indices(session, result, Filter::Mistakes).is_empty() {
+            Filter::All
+        } else {
+            Filter::Mistakes
+        };
+        ReviewState {
+            filter,
+            ..ReviewState::default()
+        }
+    }
+
     /// The session index on screen, if the filter keeps any question.
     pub fn current(&self, session: &Session, result: &GradeResult) -> Option<usize> {
         let list = indices(session, result, self.filter);
@@ -150,12 +190,16 @@ impl ReviewState {
             ReviewAction::Previous => self.position = self.position.saturating_sub(1),
             ReviewAction::Next => self.position = (self.position + 1).min(len.saturating_sub(1)),
             ReviewAction::Understood => {
-                if let Some(index) = self.current(session, result) {
+                if let Some(index) = self.current(session, result)
+                    && !self.understood.remove(&index)
+                {
                     self.understood.insert(index);
+                    self.position = (self.position + 1).min(len.saturating_sub(1));
                 }
-                self.position = (self.position + 1).min(len.saturating_sub(1));
             }
-            ReviewAction::DownloadSheet => {}
+            ReviewAction::OpenSheet => self.sheet = true,
+            ReviewAction::CloseSheet => self.sheet = false,
+            ReviewAction::PrintSheet | ReviewAction::DownloadSheet => {}
         }
     }
 }
@@ -245,133 +289,147 @@ pub fn pace(spent: u32, expected: u32) -> Option<Pace> {
     }
 }
 
-fn level_number(level: Level) -> u32 {
-    match level {
-        Level::Unknown => 0,
-        Level::Remember => 1,
-        Level::Understand => 2,
-        Level::Apply => 3,
-        Level::Analyse => 4,
-        Level::Evaluate => 5,
-    }
-}
-
 /// The mark out of 20, to the tenth as the teacher reads it: the word on it follows the same
 /// figure, so 15.96 reads 16.0 and "Solid".
 pub fn mark_on_20(result: &GradeResult) -> f32 {
     (result.mark(20.0) * 10.0).round() / 10.0
 }
 
-/// A mark to the tenth, with the language's decimal separator: 12.7, or 12,7 in French.
+/// A mark to the tenth, with the language's decimal separator: 12.7, or 12,7 in French; a whole
+/// mark without its zero: 20, not 20.0.
 pub fn mark_text(mark: f32, t: &Texts) -> String {
-    format!("{:.1}", (mark * 10.0).round() / 10.0).replace('.', t.decimal)
+    let text = format!("{:.1}", (mark * 10.0).round() / 10.0);
+    text.strip_suffix(".0")
+        .unwrap_or(&text)
+        .replace('.', t.decimal)
 }
 
-/// The student's revision sheet in Markdown: where they stand, each mistake with the right
-/// answer and why, where to start. Formulas stay in `$...$`, as note-taking apps read them.
-pub fn revision_markdown(
-    full: &Paper,
-    session: &Session,
-    result: &GradeResult,
-    t: &Texts,
-) -> String {
-    let mut out = String::new();
-    let mark = mark_text(mark_on_20(result), t);
-    out.push_str(&format!("# {} : {}\n\n", t.sheet_title, full.title));
-    out.push_str(&format!(
-        "{} · {mark} / 20 · {}\n\n",
-        session.student_name,
-        appreciation(mark_on_20(result), t)
-    ));
-    out.push_str(&format!("## {}\n\n", t.sheet_where));
-    out.push_str(&format!(
-        "| {} | {} | {} |\n|---|---|---|\n",
-        t.sheet_theme, t.sheet_success, t.sheet_state
-    ));
-    for th in result.themes.iter().filter(|th| th.total > 0) {
-        let title = full
-            .theme(&th.theme_id)
-            .map_or_else(|| th.theme_id.clone(), |x| x.title.clone());
-        let state = match th.mastery() {
-            Mastery::Acquired => t.acquired,
-            Mastery::Fragile => t.fragile,
-            Mastery::ToRelearn | Mastery::NotAssessed => t.to_relearn,
-        };
-        out.push_str(&format!(
-            "| {title} | {} % | {state} |\n",
-            (th.rate() * 100.0).round()
-        ));
+/// The points a question brought, in question points: its credit, or what a wrong answer or a
+/// blank took off. `None` for a question the key no longer has, which never counts.
+pub fn question_points(full: &Paper, result: &GradeResult, question_id: &str) -> Option<f32> {
+    let outcome = result
+        .outcomes
+        .iter()
+        .find(|o| o.question_id == question_id)?;
+    Some(match outcome.status {
+        Status::Correct | Status::Partial => outcome.credit,
+        Status::Wrong => outcome.credit - full.penalty,
+        Status::Unanswered => -full.unanswered_penalty,
+    })
+}
+
+/// "0,5 / 1 point": what a question brought out of its point.
+pub fn points_line(value: f32, t: &Texts) -> String {
+    crate::texts::fill(
+        t.points_line,
+        &[
+            ("got", render::points(value, t)),
+            ("max", "1".to_string()),
+            ("unit", t.point_one.to_string()),
+        ],
+    )
+}
+
+/// The teacher's number of each question of the session when the order was shuffled, so the
+/// class speaks of the same "question 7"; `None` when every question sits at its paper place.
+pub fn paper_numbers(full: &Paper, session: &Session) -> Option<Vec<Option<usize>>> {
+    let numbers: Vec<Option<usize>> = session
+        .items
+        .iter()
+        .map(|item| {
+            full.questions
+                .iter()
+                .position(|q| q.id == item.question_id)
+                .map(|p| p + 1)
+        })
+        .collect();
+    let shuffled = numbers.iter().enumerate().any(|(k, n)| *n != Some(k + 1));
+    shuffled.then_some(numbers)
+}
+
+/// "Question 3 · no. 7 in the paper", or "Question 3" when the order is the paper's.
+fn question_title(full: &Paper, session: &Session, index: usize, t: &Texts) -> String {
+    let number = paper_numbers(full, session)
+        .and_then(|n| n.get(index).copied().flatten())
+        .map(|n| crate::texts::fill(t.paper_number, &[("n", n.to_string())]));
+    match number {
+        Some(n) => format!("{} {} · {n}", t.question, index + 1),
+        None => format!("{} {}", t.question, index + 1),
     }
-    let mistakes = indices(session, result, Filter::Mistakes);
-    out.push_str(&format!(
-        "\n## {} ({})\n\n",
-        t.sheet_mistakes,
-        mistakes.len()
-    ));
-    if mistakes.is_empty() {
-        out.push_str(&format!("{}\n\n", t.sheet_none));
+}
+
+/// What an option of the correction says about the student's box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Ticked, and right.
+    Hit,
+    /// Right, not ticked.
+    Missed,
+    /// Ticked, and wrong.
+    Wrong,
+    /// Wrong, not ticked.
+    Other,
+}
+
+impl Verdict {
+    pub fn of(correct: bool, picked: bool) -> Self {
+        match (correct, picked) {
+            (true, true) => Verdict::Hit,
+            (true, false) => Verdict::Missed,
+            (false, true) => Verdict::Wrong,
+            (false, false) => Verdict::Other,
+        }
     }
-    for i in mistakes {
-        let item = &session.items[i];
-        let Some(q) = full.question(&item.question_id) else {
-            continue;
-        };
-        out.push_str(&format!("### {} {}\n\n", t.question, i + 1));
-        for block in &q.body {
-            match block {
-                Block::Text(text) => out.push_str(&format!("{}\n\n", text.trim())),
-                Block::Code(code) => {
-                    out.push_str(&format!("```{}\n{}\n```\n\n", code.language, code.source))
+
+    fn class(self) -> &'static str {
+        match self {
+            Verdict::Hit => "hit",
+            Verdict::Missed => "missed",
+            Verdict::Wrong => "wrong",
+            Verdict::Other => "other",
+        }
+    }
+
+    /// The words that say it, so colour is never the only sign.
+    fn tag(self, t: &Texts) -> &'static str {
+        match self {
+            Verdict::Hit => t.tag_hit,
+            Verdict::Missed => t.tag_missed,
+            Verdict::Wrong => t.tag_wrong,
+            Verdict::Other => "",
+        }
+    }
+}
+
+/// The mark of a verdict: a check in a full green disc, a check in a dashed green ring, a cross
+/// in a red disc; an empty place for a wrong option left alone.
+fn verdict_mark(verdict: Verdict) -> Element {
+    let class = format!("verdict-mark {}", verdict.class());
+    match verdict {
+        Verdict::Hit | Verdict::Missed => {
+            rsx! { span { class: "{class}", "aria-hidden": "true", Glyph { icon: Icon::Check } } }
+        }
+        Verdict::Wrong => {
+            rsx! { span { class: "{class}", "aria-hidden": "true", Glyph { icon: Icon::Close } } }
+        }
+        Verdict::Other => rsx! { span { class: "{class}", "aria-hidden": "true" } },
+    }
+}
+
+/// The legend of the marks, once, above the questions.
+pub fn legend(t: &'static Texts) -> Element {
+    let items = [Verdict::Hit, Verdict::Missed, Verdict::Wrong];
+    rsx! {
+        p { class: "legend muted",
+            span { class: "legend-title", "{t.legend_title}" }
+            for verdict in items {
+                span { key: "{verdict.class()}", class: "legend-item",
+                    {verdict_mark(verdict)}
+                    "{verdict.tag(t)}"
                 }
-                Block::Media(media) => out.push_str(&format!("*({})*\n\n", media.alt)),
             }
-        }
-        let chosen: Vec<_> = item
-            .option_order
-            .iter()
-            .filter(|id| item.selected.contains(id))
-            .filter_map(|id| q.option(id))
-            .collect();
-        out.push_str(&format!("**{}**", t.your_answer_title));
-        if chosen.is_empty() {
-            out.push_str(&format!(" {}\n\n", t.no_answer));
-        } else {
-            out.push_str("\n\n");
-            for o in chosen {
-                out.push_str(&format!("- {}\n", o.text));
-                if !o.explanation.trim().is_empty() {
-                    out.push_str(&format!("  > {}\n", o.explanation.trim()));
-                }
-            }
-            out.push('\n');
-        }
-        out.push_str(&format!("**{}**\n\n", t.right_answer_title));
-        for o in q.options.iter().filter(|o| o.is_correct) {
-            out.push_str(&format!("- {}\n", o.text));
-            if !o.explanation.trim().is_empty() {
-                out.push_str(&format!("  > {}\n", o.explanation.trim()));
-            }
-        }
-        out.push('\n');
-        if !q.rule.is_empty() {
-            out.push_str(&format!("**{}** {}\n\n", t.rule, q.rule));
-        }
-        if !q.course_ref.is_empty() {
-            out.push_str(&format!("*{} {}*\n\n", t.review, q.course_ref));
         }
     }
-    let weak = weak_themes(full, result);
-    if !weak.is_empty() {
-        out.push_str(&format!("## {}\n\n", t.sheet_start));
-        for (k, th) in weak.iter().enumerate() {
-            out.push_str(&format!("{}. {}", k + 1, th.title));
-            if !th.course_ref.is_empty() {
-                out.push_str(&format!(" ({})", th.course_ref));
-            }
-            out.push('\n');
-        }
-    }
-    out
 }
 
 fn status_text(status: Status, t: &Texts) -> (&'static str, &'static str) {
@@ -383,8 +441,9 @@ fn status_text(status: Status, t: &Texts) -> (&'static str, &'static str) {
     }
 }
 
-/// One question of the correction: what was asked, the options marked, the student's answer
-/// and the right one with their explanations, the rule and where to revise.
+/// One question of the correction: what was asked, its points, then each option once: the
+/// student's box, its verdict in a mark and in words, and its explanation (those of the options
+/// left alone fold away); the rule and where to revise.
 pub fn question_review(
     full: &Paper,
     session: &Session,
@@ -404,33 +463,45 @@ pub fn question_review(
     if status_label == t.wrong && ticked_only_right && question.is_incomplete(item.selected.len()) {
         (status_label, class) = (t.incomplete, "part");
     }
+    let title = question_title(full, session, index, t);
+    let points = question_points(full, result, &item.question_id).map(|p| points_line(p, t));
+    let multiple = question.is_multiple();
+    let boxes = (multiple && !item.selected.is_empty()).then(|| {
+        let right = item
+            .selected
+            .iter()
+            .filter(|id| question.option(id).is_some_and(|o| o.is_correct))
+            .count();
+        crate::texts::fill(
+            t.boxes_line,
+            &[
+                ("right", right.to_string()),
+                ("expected", question.correct_count().to_string()),
+                ("wrong", (item.selected.len() - right).to_string()),
+            ],
+        )
+    });
     let theme = full
         .theme(&question.theme_id)
         .map(|th| th.title.clone())
         .unwrap_or_default();
-    let level = level_number(question.level);
     // The same share the exam's gauge showed; the author's estimate when there was no limit.
+    // WHY plain: a time highlighted in yellow read as a reproach; the teacher has the signal.
     let limit = session.limit_seconds(full);
     let expected = if limit > 0 {
         limit / u32::try_from(session.items.len().max(1)).unwrap_or(u32::MAX)
     } else {
         question.effective_seconds()
     };
-    let spent = item.seconds_spent;
     let time_line = crate::texts::fill(
         t.time_line,
         &[
-            ("spent", format_duration(spent)),
+            ("spent", format_duration(item.seconds_spent)),
             ("expected", format_duration(expected)),
         ],
     );
-    let note = match pace(spent, expected) {
-        Some(Pace::Quick) => Some(t.time_quick),
-        Some(Pace::Long) => Some(t.time_long),
-        None => None,
-    };
     let f = content.formulas;
-    let options: Vec<(String, String, bool, bool)> = item
+    let options: Vec<(String, String, Verdict, String)> = item
         .option_order
         .iter()
         .filter_map(|id| {
@@ -438,73 +509,58 @@ pub fn question_review(
             Some((
                 id.clone(),
                 markdown::inline(&o.text, f),
-                o.is_correct,
-                item.selected.contains(id),
+                Verdict::of(o.is_correct, item.selected.contains(id)),
+                markdown::block(&o.explanation, f),
             ))
         })
         .collect();
-    let explained = |o: &mcq_model::AnswerOption| {
-        (
-            markdown::inline(&o.text, f),
-            markdown::block(&o.explanation, f),
-        )
-    };
-    let chosen: Vec<(String, String)> = item
-        .option_order
-        .iter()
-        .filter(|id| item.selected.contains(id))
-        .filter_map(|id| question.option(id))
-        .map(explained)
-        .collect();
-    let right: Vec<(String, String)> = item
-        .option_order
-        .iter()
-        .filter_map(|id| question.option(id))
-        .filter(|o| o.is_correct)
-        .map(explained)
-        .collect();
-    let rule = question.rule.clone();
+    let box_shape = if multiple { "square" } else { "round" };
+    let rule = (!question.rule.trim().is_empty()).then(|| markdown::block(&question.rule, f));
     let course = question.course_ref.clone();
     Some(rsx! {
         article { key: "{index}", class: "review-item {class}",
-            h2 { "{t.question} {index + 1}" span { class: "status-badge {class}", "{status_label}" } }
+            h2 { "{title}" span { class: "status-badge {class}", "{status_label}" } }
+            if let Some(points) = points { p { class: "points {class}", strong { "{points}" } } }
+            if let Some(boxes) = boxes { p { class: "boxes muted", "{boxes}" } }
             p { class: "context muted",
                 if !theme.is_empty() { "{theme} · " }
-                if level > 0 { "{t.level} {level} · " }
-                span { class: if note.is_some() { "time flagged" } else { "time" }, "{time_line}" }
-                if let Some(note) = note { " ({note})" }
+                span { class: "time", "{time_line}" }
             }
             {render::body(question, content)}
             ul { class: "review-options",
-                for (id, text, correct, picked) in options {
-                    li { key: "{id}",
-                        class: match (correct, picked) { (true, _) => "right", (false, true) => "wrong", _ => "" },
-                        span { class: "mark", "aria-hidden": "true", match (correct, picked) { (true, _) => "✓", (false, true) => "✗", _ => "·" } }
-                        span { dangerous_inner_html: "{text}" }
-                        if correct { em { class: "tag", " ({t.right_answer_tag})" } }
-                        if picked { em { class: "chosen", " ({t.your_answer})" } }
+                for (id, text, verdict, why) in options {
+                    li { key: "{id}", class: "verdict-{verdict.class()}",
+                        span {
+                            class: if matches!(verdict, Verdict::Hit | Verdict::Wrong) { "box {box_shape} ticked" } else { "box {box_shape}" },
+                            "aria-hidden": "true",
+                        }
+                        {verdict_mark(verdict)}
+                        div { class: "option-main",
+                            span { class: "option-text", dangerous_inner_html: "{text}" }
+                            if verdict != Verdict::Other { em { class: "tag", " ({verdict.tag(t)})" } }
+                            if !why.trim().is_empty() {
+                                if verdict == Verdict::Other {
+                                    details { class: "explanation",
+                                        summary { "{t.explanation}" }
+                                        div { dangerous_inner_html: "{why}" }
+                                    }
+                                } else {
+                                    div { class: "explanation", dangerous_inner_html: "{why}" }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            div { class: "answer-block",
-                h3 { "{t.your_answer_title}" }
-                if chosen.is_empty() { p { em { "{t.no_answer}" } } }
-                for (k, (text, why)) in chosen.into_iter().enumerate() {
-                    div { key: "{k}", p { span { dangerous_inner_html: "{text}" } }
-                        if !why.is_empty() { div { class: "explanation", dangerous_inner_html: "{why}" } }
-                    }
+            if let Some(rule) = rule {
+                div { class: "rule",
+                    p { class: "rule-title", Glyph { icon: Icon::Info } strong { "{t.rule}" } }
+                    div { class: "prose", dangerous_inner_html: "{rule}" }
                 }
             }
-            div { class: "answer-block right",
-                h3 { "{t.right_answer_title}" }
-                for (k, (text, why)) in right.into_iter().enumerate() {
-                    div { key: "{k}", p { span { dangerous_inner_html: "{text}" } }
-                        if !why.is_empty() { div { class: "explanation", dangerous_inner_html: "{why}" } }
-                    }
-                }
+            if !course.is_empty() {
+                p { class: "course muted", Glyph { icon: Icon::Book } strong { "{t.review}" } " {course}" }
             }
-            if !rule.is_empty() { p { class: "rule", strong { "{t.rule}" } " {rule}" } }
-            if !course.is_empty() { p { class: "muted", strong { "{t.review}" } " {course}" } }
         }
     })
 }
@@ -519,6 +575,37 @@ pub fn review_screen(
     content: Content<'_>,
     on: EventHandler<ReviewAction>,
 ) -> Element {
+    review_screen_with(full, session, result, state, t, content, on, rsx! {})
+}
+
+/// The result and the guided correction, with `actions` (save, take again, share) under the
+/// mark; the printable revision sheet instead while it is open.
+#[allow(clippy::too_many_arguments)] // WHY: `review_screen` plus the row of actions.
+pub fn review_screen_with(
+    full: &Paper,
+    session: &Session,
+    result: &GradeResult,
+    state: &ReviewState,
+    t: &'static Texts,
+    content: Content<'_>,
+    on: EventHandler<ReviewAction>,
+    actions: Element,
+) -> Element {
+    if state.sheet {
+        let sheet = revision_html(full, session, result, t, content.formulas);
+        return rsx! {
+            div { class: "sheet-actions card",
+                IconButton { class: "primary", icon: Icon::Print, label: t.sheet_print, shown: true,
+                    onclick: move |_| on.call(ReviewAction::PrintSheet) }
+                IconButton { icon: Icon::Download, label: t.sheet_download, shown: true,
+                    onclick: move |_| on.call(ReviewAction::DownloadSheet) }
+                IconButton { icon: Icon::ArrowLeft, label: t.sheet_back, shown: true,
+                    onclick: move |_| on.call(ReviewAction::CloseSheet) }
+            }
+            div { class: "sheet card", lang: (!full.lang.is_empty()).then(|| full.lang.clone()),
+                dangerous_inner_html: "{sheet}" }
+        };
+    }
     let mark = mark_text(mark_on_20(result), t);
     let word = appreciation(mark_on_20(result), t);
     let minutes = format_duration(session.elapsed_seconds);
@@ -529,6 +616,15 @@ pub fn review_screen(
             &[("d", format_duration(result.overtime_seconds))],
         )
     });
+    let total = crate::texts::fill(
+        t.total_line,
+        &[
+            ("sum", render::points(result.net_score, t)),
+            ("n", result.total.to_string()),
+            ("mark", mark.clone()),
+        ],
+    );
+    let floored = result.net_score < 0.0;
     let themes: Vec<(String, u32, &'static str, &'static str)> = result
         .themes
         .iter()
@@ -553,18 +649,34 @@ pub fn review_screen(
         .and_then(|c| list.iter().position(|&i| i == c))
         .unwrap_or(0);
     let count = list.len();
-    let segments: Vec<(usize, &'static str, bool, String)> = session
+    let mistakes = indices(session, result, Filter::Mistakes);
+    let understood_line = (!mistakes.is_empty()).then(|| {
+        let n = mistakes
+            .iter()
+            .filter(|i| state.understood.contains(i))
+            .count();
+        crate::texts::fill(
+            t.understood_count,
+            &[("n", n.to_string()), ("total", mistakes.len().to_string())],
+        )
+    });
+    let segments: Vec<(usize, &'static str, bool, bool, String)> = session
         .items
         .iter()
         .enumerate()
         .map(|(i, item)| {
             let (word, class) = status_text(status(result, &item.question_id), t);
-            let name = format!("{} {}, {word}", t.question, i + 1);
-            (i, class, Some(i) == current, name)
+            let understood = state.understood.contains(&i);
+            let mut name = format!("{} {}, {word}", t.question, i + 1);
+            if understood {
+                name = format!("{name}, {}", t.understood_on);
+            }
+            (i, class, Some(i) == current, understood, name)
         })
         .collect();
     let question = current.and_then(|i| question_review(full, session, result, i, t, content));
     let understood = current.is_some_and(|i| state.understood.contains(&i));
+    let mistake_on_screen = current.is_some_and(|i| mistakes.contains(&i));
     let filters = [
         (Filter::Mistakes, t.filter_mistakes),
         (Filter::All, t.filter_all),
@@ -583,6 +695,10 @@ pub fn review_screen(
                     span { "{result.unanswered} {t.unanswered}" } " · "
                     span { "{minutes}" }
                     if let Some(over) = overtime { " ({over})" }
+                }
+                p { class: "total muted",
+                    "{total}"
+                    if floored { " {t.total_floored}" }
                 }
                 // With one theme, its bar would repeat the mark in other words, and its own
                 // thresholds could seem to contradict the word on the mark.
@@ -610,10 +726,13 @@ pub fn review_screen(
                     }
                 }
                 div { class: "actions",
-                    IconButton { icon: Icon::Download, label: t.sheet_short, tip: t.download_sheet, onclick: move |_| on.call(ReviewAction::DownloadSheet) }
+                    IconButton { icon: Icon::Sheet, label: t.sheet_open, shown: true,
+                        onclick: move |_| on.call(ReviewAction::OpenSheet) }
                 }
             }
+            {actions}
             div { class: "review-guide",
+                {legend(t)}
                 div { class: "segmented", role: "group", "aria-label": "{t.show}",
                     for (filter, label) in filters {
                         button { key: "{label}", "aria-pressed": "{state.filter == filter}",
@@ -621,33 +740,214 @@ pub fn review_screen(
                     }
                 }
                 nav { class: "segments", "aria-label": "{t.overview}",
-                    for (i, class, here, name) in segments {
+                    for (i, class, here, understood, name) in segments {
                         button { key: "{i}", class: if here { "segment {class} current" } else { "segment {class}" },
                             "aria-current": if here { "step" } else { "false" },
                             title: "{name}",
                             "aria-label": "{name}",
                             onclick: move |_| on.call(ReviewAction::Go(i)),
+                            if understood { span { class: "segment-understood", "aria-hidden": "true", Glyph { icon: Icon::Check } } }
                         }
                     }
                 }
+                if let Some(line) = understood_line { p { class: "muted understood-count", "{line}" } }
+                if mistakes.is_empty() { p { class: "ok-note", "{t.no_mistakes}" } }
                 if let Some(question) = question {
                     p { class: "muted position", "{position + 1} / {count}" }
                     {question}
                     div { class: "nav",
                         IconButton { disabled: position == 0, icon: Icon::ArrowLeft, label: t.previous, tip: t.previous_tip, shown: true,
                             onclick: move |_| on.call(ReviewAction::Previous) }
-                        button { class: if understood { "understood on" } else { "understood" }, "aria-pressed": "{understood}",
-                            onclick: move |_| on.call(ReviewAction::Understood), "{t.understood}" }
+                        if mistake_on_screen {
+                            IconButton { class: if understood { "understood on" } else { "understood" }, aria_pressed: "{understood}",
+                                icon: Icon::Check, label: if understood { t.understood_on } else { t.understood }, shown: true,
+                                onclick: move |_| on.call(ReviewAction::Understood) }
+                        }
                         IconButton { class: "primary next", disabled: position + 1 >= count, icon: Icon::ArrowRight, label: t.next, tip: t.next_tip, shown: true,
                             onclick: move |_| on.call(ReviewAction::Next) }
                     }
-                    p { class: "muted", "{t.review_keys}" }
+                    p { class: "muted keyboard-hint", "{t.review_keys}" }
                 } else {
                     p { class: "ok-note", "{t.filter_empty}" }
                 }
             }
         }
     }
+}
+
+/// Text from a paper or a student, safe inside HTML.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The student's revision sheet, as the HTML of a page to read and print: where they stand,
+/// each mistake with every option's verdict and why, the rule (formulas rendered as in the
+/// correction), where to start. The same markup shows in the player and in the downloaded page.
+pub fn revision_html(
+    full: &Paper,
+    session: &Session,
+    result: &GradeResult,
+    t: &Texts,
+    formulas: &mcq_math::Formulas,
+) -> String {
+    let mut out = String::new();
+    let mark = mark_text(mark_on_20(result), t);
+    out.push_str(&format!(
+        "<p class=\"sheet-kind\">{}</p>\n<h1>{}</h1>\n<p class=\"sheet-who\">{} · {mark} / 20 · {}</p>\n",
+        escape(t.sheet_title),
+        escape(&full.title),
+        escape(&session.student_name),
+        escape(appreciation(mark_on_20(result), t))
+    ));
+    out.push_str(&format!(
+        "<h2>{}</h2>\n<table><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>\n",
+        escape(t.sheet_where),
+        escape(t.sheet_theme),
+        escape(t.sheet_success),
+        escape(t.sheet_state)
+    ));
+    for th in result.themes.iter().filter(|th| th.total > 0) {
+        let title = full
+            .theme(&th.theme_id)
+            .map_or_else(|| th.theme_id.clone(), |x| x.title.clone());
+        let state = match th.mastery() {
+            Mastery::Acquired => t.acquired,
+            Mastery::Fragile => t.fragile,
+            Mastery::ToRelearn | Mastery::NotAssessed => t.to_relearn,
+        };
+        out.push_str(&format!(
+            "<tr><td>{}</td><td>{} %</td><td>{}</td></tr>\n",
+            escape(&title),
+            (th.rate() * 100.0).round(),
+            escape(state)
+        ));
+    }
+    out.push_str("</tbody></table>\n");
+    let mistakes = indices(session, result, Filter::Mistakes);
+    out.push_str(&format!(
+        "<h2>{} ({})</h2>\n",
+        escape(t.sheet_mistakes),
+        mistakes.len()
+    ));
+    if mistakes.is_empty() {
+        out.push_str(&format!("<p>{}</p>\n", escape(t.sheet_none)));
+    }
+    for i in mistakes {
+        let item = &session.items[i];
+        let Some(q) = full.question(&item.question_id) else {
+            continue;
+        };
+        out.push_str("<section class=\"sheet-question\">\n");
+        let points = question_points(full, result, &item.question_id)
+            .map(|p| format!(" · {}", points_line(p, t)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<h3>{}{}</h3>\n",
+            escape(&question_title(full, session, i, t)),
+            escape(&points)
+        ));
+        for block in &q.body {
+            match block {
+                Block::Text(text) => out.push_str(&markdown::block(text, formulas)),
+                Block::Code(code) => out.push_str(&format!(
+                    "<pre><code>{}</code></pre>\n",
+                    escape(&code.source)
+                )),
+                Block::Media(media) => {
+                    out.push_str(&format!("<p><em>({})</em></p>\n", escape(&media.alt)))
+                }
+            }
+        }
+        out.push_str("<ul class=\"sheet-options\">\n");
+        for id in &item.option_order {
+            let Some(o) = q.option(id) else { continue };
+            let verdict = Verdict::of(o.is_correct, item.selected.contains(id));
+            let sign = match verdict {
+                Verdict::Hit | Verdict::Missed => "✓",
+                Verdict::Wrong => "✗",
+                Verdict::Other => "·",
+            };
+            out.push_str(&format!(
+                "<li class=\"{}\"><span class=\"sign\">{sign}</span> {}",
+                verdict.class(),
+                markdown::inline(&o.text, formulas)
+            ));
+            let tag = verdict.tag(t);
+            if !tag.is_empty() {
+                out.push_str(&format!(" <em>({})</em>", escape(tag)));
+            }
+            if verdict != Verdict::Other && !o.explanation.trim().is_empty() {
+                out.push_str(&format!(
+                    "<div class=\"why\">{}</div>",
+                    markdown::block(&o.explanation, formulas)
+                ));
+            }
+            out.push_str("</li>\n");
+        }
+        out.push_str("</ul>\n");
+        if !q.rule.trim().is_empty() {
+            out.push_str(&format!(
+                "<div class=\"sheet-rule\"><strong>{}</strong> {}</div>\n",
+                escape(t.rule),
+                markdown::block(&q.rule, formulas)
+            ));
+        }
+        if !q.course_ref.is_empty() {
+            out.push_str(&format!(
+                "<p><em>{} {}</em></p>\n",
+                escape(t.review),
+                escape(&q.course_ref)
+            ));
+        }
+        out.push_str("</section>\n");
+    }
+    let weak = weak_themes(full, result);
+    if !weak.is_empty() {
+        out.push_str(&format!("<h2>{}</h2>\n<ol>\n", escape(t.sheet_start)));
+        for th in &weak {
+            out.push_str(&format!("<li>{}", escape(&th.title)));
+            if !th.course_ref.is_empty() {
+                out.push_str(&format!(" ({})", escape(&th.course_ref)));
+            }
+            out.push_str("</li>\n");
+        }
+        out.push_str("</ol>\n");
+    }
+    out
+}
+
+/// The look of the downloaded sheet: plain, light, printable.
+const SHEET_STYLE: &str = "body{font-family:system-ui,sans-serif;line-height:1.5;max-width:46rem;margin:1.5rem auto;padding:0 1rem;color:#1d1d1b}\
+table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.2rem .6rem;text-align:left}\
+.sheet-question{break-inside:avoid;border-top:1px solid #ccc;padding-top:.5rem}\
+.sheet-options{list-style:none;padding:0}.sheet-options li{margin:.3rem 0}.sign{display:inline-block;width:1.2em;font-weight:700}\
+.hit .sign,.missed .sign{color:#2b6b14}.wrong .sign{color:#a32d2d}.why{color:#5f5e5a;margin-left:1.2em}\
+.sheet-rule{background:#e6effb;border-radius:6px;padding:.3rem .6rem}math{font-size:1.1em;math-style:normal}\
+pre{background:#f4f4f2;padding:.5rem;overflow-x:auto}";
+
+/// The sheet as a page of its own, to keep or print outside the player.
+pub fn revision_page(
+    full: &Paper,
+    session: &Session,
+    result: &GradeResult,
+    t: &Texts,
+    formulas: &mcq_math::Formulas,
+) -> String {
+    let lang = if full.lang.is_empty() {
+        "en"
+    } else {
+        full.lang.as_str()
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{} · {}</title><style>{SHEET_STYLE}</style></head>\n<body>\n{}</body></html>\n",
+        escape(lang),
+        escape(t.sheet_title),
+        escape(&full.title),
+        revision_html(full, session, result, t, formulas)
+    )
 }
 
 #[cfg(test)]

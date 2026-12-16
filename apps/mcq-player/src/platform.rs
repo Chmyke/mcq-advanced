@@ -127,14 +127,20 @@ pub fn file_name(name: &str) -> String {
 
 /// Offers a file to save: the browser downloads it, the desktop program asks where to put it.
 pub fn download(file_name: &str, base64: &str) {
+    save_file(file_name, base64);
+}
+
+/// `download`, saying whether the file went out: false when the desktop dialog was cancelled or
+/// the file could not be written, so no "File downloaded" shows for nothing.
+pub fn save_file(file_name: &str, base64: &str) -> bool {
     let name = self::file_name(file_name);
     #[cfg(feature = "desktop")]
     {
-        save_as(&name, base64);
+        save_as(&name, base64)
     }
     #[cfg(not(feature = "desktop"))]
     {
-        browser_download(&name, base64);
+        browser_download(&name, base64)
     }
 }
 
@@ -142,9 +148,9 @@ pub fn download(file_name: &str, base64: &str) {
 /// last; nothing is written when the dialog is cancelled. The webview's own download would land
 /// in the Downloads folder without a word.
 #[cfg(feature = "desktop")]
-fn save_as(name: &str, base64: &str) {
+fn save_as(name: &str, base64: &str) -> bool {
     let Some(bytes) = crate::b64::decode(base64) else {
-        return;
+        return false;
     };
     let window = dioxus::desktop::window();
     let Some(path) = rfd::FileDialog::new()
@@ -152,24 +158,27 @@ fn save_as(name: &str, base64: &str) {
         .set_file_name(name)
         .save_file()
     else {
-        return;
+        return false;
     };
     if std::fs::write(&path, bytes).is_err() {
         let _ = document::eval("window.alert('The file could not be written there.');");
+        return false;
     }
+    true
 }
 
 /// Makes the browser download the file.
 #[cfg(not(feature = "desktop"))]
-fn browser_download(name: &str, base64: &str) {
+fn browser_download(name: &str, base64: &str) -> bool {
     if !script_safe(base64) {
-        return;
+        return false;
     }
     let _ = document::eval(&format!(
         "const a = document.createElement('a'); \
          a.href = 'data:application/octet-stream;base64,{base64}'; \
          a.download = '{name}'; document.body.appendChild(a); a.click(); a.remove();"
     ));
+    true
 }
 
 pub async fn browser_language() -> String {
