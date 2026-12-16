@@ -1,68 +1,79 @@
 # MCQ Advanced
 
-Multiple-choice quizzes that teach, not only grade. A teacher writes a quiz, the editor points out
-badly written questions as they are typed, students take it on any device without an account, and
-the results tell the class what to revisit, topic by topic.
+Free and open-source multiple-choice quizzes, with a class analysis that tells you what your
+students know. A teacher writes a quiz, the editor points out badly written questions as they are
+typed, students take it on any device without an account, and the teacher drops their copies in to
+get the marks, the class statistics and what to teach again, theme by theme.
 
-**Teachers, start here, nothing to install:** the
+**Ready to use.** The Studio (writing, publishing, correcting and class analysis) and the player
+(taking the quiz) run in the browser, with nothing to install, and as desktop programs for Windows
+and Linux: [download them](https://mickaelmancini.com/mcq-advanced/#telecharger) or take them from
+the [GitHub releases](https://github.com/Chmyke/mcq-advanced/releases/latest), the same files with
+their SHA-256.
+
+**Teachers, start here:** the
 [five-minute tutorial](https://mickaelmancini.com/mcq-advanced/en/tutorial/)
 ([en français](https://mickaelmancini.com/mcq-advanced/tutorial/)) writes a first quiz in the
-[Studio](https://mickaelmancini.com/mcq-advanced/studio/), publishes it, and says how students
-take it in the [player](https://mickaelmancini.com/mcq-advanced/player/) and send their copy
-back. The Studio's Help menu leads there too. The rest of this page is for developers.
+[Studio](https://mickaelmancini.com/mcq-advanced/studio/), publishes it, and shows how students
+take it in the [player](https://mickaelmancini.com/mcq-advanced/player/) and send their copy back.
+The [sample class](https://mickaelmancini.com/mcq-advanced/studio/?demo=teacher&lang=en) opens the
+analysis of 32 fictional copies. The rest of this page is for developers.
 
-**Status: early development.** Early desktop builds for Windows and Linux can be downloaded from
-[the website](https://mickaelmancini.com/mcq-advanced/#telecharger) or the
-[GitHub releases](https://github.com/Chmyke/mcq-advanced/releases/latest), the same files with
-their SHA-256. The core works from the command line: the paper format, scoring, the pedagogical linter, and the security layer (signed and
-encrypted packages, answer key apart, copies sealed for the teacher). The student player and the
-teacher's Studio (writing, publishing, correcting and class analysis) run in the browser and on
-the desktop. It imports GIFT, Moodle XML, Aiken and CSV banks and exports to Moodle. It is the Rust rewrite of a quiz tool already used in class, whose scoring,
-encryption, export and cohort analysis are carried over.
+## What it does
+
+**Class analysis, the heart of it**
+- Every copy graded again from the answer key: marks out of 20, partly right answers, penalties.
+- Grade statistics: mean, median, standard deviation, lowest and highest mark, a histogram of the
+  marks, sortable tables.
+- Mastery per theme for the class and for each student (mastered, fragile, to take up again), and
+  the themes to teach again.
+- Statistics per question: success rate, blanks, the wrong answer most chosen, discrimination in
+  words, reliability of the marks (KR-20) in words, shared misconceptions, dead distractors.
+- Questions students reported as unclear, and keys that look wrong: neutralise a question, accept
+  another answer or replace the key, and every mark is graded again at once, with the effect on the
+  mean shown and undone in a click.
+- Copies worth a question: identical answers, window exits, overtime, very fast copies, with the
+  timeline of each copy.
+- A printable revision sheet per student, and `notes.csv`, `themes.csv`, `questions.csv` for any
+  spreadsheet.
+
+**Writing (for the teacher)**
+- Single and multiple correct answers, true or false, an explanation per answer shown in the
+  correction, the rule to remember, where to revise, themes, levels, formulas, coloured code,
+  images, sound and video.
+- A pedagogical validator based on published item-writing guidelines (Haladyna, Downing and
+  Rodriguez): longest-answer bias, answer position bias, negative stems, "all of the above",
+  near-duplicate questions, unbalanced themes; missing explanations are gentle advice.
+- Undo, a live student preview of the question and of its correction, on a computer or a phone.
+- Settings: time limit or none, extra time students may declare, penalties, partial credit,
+  shuffling, introduction, interface languages.
+- Imports Moodle GIFT, Moodle XML, Aiken and CSV banks; exports Moodle XML and a paper to print
+  without answers; a prompt turns a course into a draft with any AI.
+
+**Taking the quiz (for the student)**
+- In the browser on any device, offline once loaded, or on the desktop.
+- Keyboard navigation, flags for review, an overview bar, autosave and resume after a crash, the
+  number of boxes to tick, time warnings.
+- Practice mode with the correction at once and a new try; in an exam, the correction opens with
+  the teacher's end code.
+
+**Security, without a server**
+- The quiz is signed by the teacher and encrypted; it opens with a code given at the start.
+- The answer key is encrypted apart, out of the students' reach during the exam.
+- Answers are sealed for the teacher's key before any correction is shown.
+- Per-student order of questions and answers; window exits are logged and reported, not hidden.
+- The code is public, so protection comes from keys alone, with a published threat model that says
+  what is guaranteed and what is not: [security](SECURITY.md).
 
 ## Principles
 
-- **Diagnose, explain, then grade.** Mastery per category, an explanation for every option, the
+- **Diagnose, explain, then grade.** Mastery per theme, an explanation for every option, the
   grade last.
 - **No server, no account, no tracking.** Everything runs on the teacher's and the students'
   devices. Student data never leaves them unless the teacher moves a file.
-- **Honest security.** The code is public, so protection comes from keys alone, built from
-  standard cryptography, with a published threat model that says what is guaranteed and what is
-  not.
 - **Text first.** A quiz is a readable Markdown file: easy to write by hand, to keep in Git, or to
-  draft with an AI. A visual editor works on that same file.
-- **Accessible.** Target: WCAG 2.2 AA, including adjustable time limits.
-
-## Planned
-
-**Editor (for the teacher)**
-- Single and multiple correct answers, an explanation per option, categories, difficulty, code,
-  images and formulas.
-- Settings: global, per-question or no time limit; penalties for wrong or blank answers; partial
-  credit; certainty-based marking; random draw of N questions out of M; shuffling; introduction
-  text; what students see at the end (nothing, score, mastery, full correction).
-- A pedagogical linter, based on published item-writing guidelines (Haladyna, Downing and
-  Rodriguez): longest-answer bias, answer position bias, negative stems, "all of the above",
-  near-duplicate questions, unbalanced categories.
-
-**Player (for the student)**
-- Web first (works offline once loaded), then desktop; phones through the browser.
-- Keyboard navigation, flag for review, overview grid, autosave and resume after a crash.
-
-**Security**
-- The quiz is signed by the teacher and encrypted; it opens with a code given at the start of the
-  exam, generated or chosen by the teacher.
-- The answer key is encrypted separately, out of the students' reach during the exam.
-- Answers are sealed for the teacher's key before any correction is shown.
-- Per-student draw and shuffle; focus loss is logged and reported, not hidden.
-
-**Grading and analysis**
-- Re-grading from the teacher's side, mastery per category, item difficulty, discrimination
-  (upper and lower 27 %), point-biserial, distractor analysis, KR-20 reliability, anomaly report,
-  CSV export.
-
-**Interoperability**
-- Import from Moodle GIFT, Moodle XML, Aiken and CSV; export to Moodle XML (done), QTI 2.1 next.
+  draft with an AI. The visual editor works on that same file.
+- **Accessible.** Aims at WCAG 2.2 AA, including adjustable time limits.
 
 ## Writing a paper
 
@@ -93,7 +104,8 @@ cargo run -p mcq-cli -- publish my-paper/my-paper.qcm.md --identity teacher.mcqi
 ```
 
 The first command creates the teacher identity; the second prints the opening code to give when
-the exam starts, and an end code that opens the correction later. `--no-opening-code` publishes an
+the exam starts, and an end code that opens the correction later. Both codes are derived from the teacher's
+key and the package, so the Studio finds them again from the package alone. `--no-opening-code` publishes an
 exam that opens at once, its answers still hidden. In the Studio both codes are options, off by
 default, each explained where it is ticked. Both read the passphrase from
 the first line of input. See [security](SECURITY.md) for what is guaranteed and what is not.
@@ -174,8 +186,11 @@ open with the teacher's identity only. Every copy is graded again from the answe
 class's diagnosis reads as sentences, in the order a teacher acts on it: the themes to teach
 again, the shared confusions (a distractor chosen beyond chance), the questions to review (a key
 the strongest students avoid, questions too hard or too easy, dead distractors), the copies worth
-a question (identical answers, many window exits, overtime), and the marks last. Small classes
-are told their figures are trends. Each student gets a printable revision sheet; `notes.csv`,
+a question (identical answers, many window exits, overtime), and the marks last, with their
+statistics and histogram. A table of the questions, sortable, opens the sheet of each one, where
+the teacher can neutralise it or change its key and see every mark graded again. Small classes
+are told their figures are trends. Loaded copies and decisions stay in the browser until the
+teacher clears them. Each student gets a printable revision sheet; `notes.csv`,
 `themes.csv` and `questions.csv` open in any spreadsheet. The rules are in
 [class analysis](docs/analysis.md).
 
@@ -193,7 +208,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-windows.ps1
 builds `target/dist/MCQ-Advanced-Setup-<version>.exe`, a per-user installer made with Inno Setup 6.
 The Linux archive is built and started on Ubuntu 22.04 by the `Build` workflow, which checks
 every push on Windows and Linux; `tools/fetch-linux.ps1` downloads the archive of a commit into
-`target/dist` and checks its hash. Neither is signed yet.
+`target/dist` and checks its hash. Neither is signed with a code-signing certificate.
 
 A version ships in one command, once its section of [CHANGELOG.md](CHANGELOG.md) is written:
 

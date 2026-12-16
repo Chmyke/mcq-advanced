@@ -3,6 +3,27 @@
 What a teacher or a student notices in each desktop version. `tools/release-github.ps1` takes the
 section of a version as the notes of its GitHub release, and refuses a version without one.
 
+## 0.5.0
+
+- The class analysis shows the statistics of the marks (mean, median, standard deviation, lowest
+  and highest, a histogram), mastery per theme with its thresholds, and a sortable table of the
+  questions. Reliability and discrimination are said in words.
+- Any question can be neutralised or given another key from its sheet in Correct, reported
+  questions first; the effect on the mean shows and can be undone. Shared misconceptions are found
+  in small classes too, marked as to confirm.
+- Correct keeps the copies and decisions in the browser, and finds the end code again from the
+  package: codes now come from the teacher's key.
+- Exam and practice packages carry their mode in their file name and on every sheet; a teacher
+  sheet prints both codes.
+- The paper without answers is a page to print, answers shuffled, with its answer key apart.
+- The editor undoes deletions and type changes (Ctrl+Z), says which texts students see in the
+  correction, previews that correction, offers a formula palette and makes themes in place.
+  Missing explanations are advice, no longer warnings.
+- Students resume their copy even with a misspelt name, keep the language they chose, see how many
+  boxes they ticked, and get points per question, partly right answers and missed answers in the
+  correction. After handing in, they are told where the file is and what to do with it; practice
+  can be taken again, and the revision sheet prints.
+
 ## 0.4.0
 
 - The Studio opens with four ways to start: write, import, copy the AI prompt, or the sample
