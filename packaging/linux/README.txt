@@ -1,13 +1,14 @@
 MCQ Advanced for Linux (x86_64)
 
-  mcq-studio   the teacher's editor: write, publish and correct papers
-  mcq-player   the student's program: take a paper and save the copy
+  mcq-studio   MCQ Advanced Studio, the teacher's editor: write, publish and correct papers
+               (in the teacher's archive only)
+  mcq-player   MCQ Advanced Candidate, the student's program: take a paper and save the copy
 
 Install for your user only, without root:
 
   sh install.sh
 
-Both programs then appear in your applications menu. Remove them with: sh uninstall.sh
+The programs then appear in your applications menu. Remove them with: sh uninstall.sh
 
 They need the WebKitGTK 4.1 and GTK 3 libraries, already present on most desktops.
 If a program does not start, install them:

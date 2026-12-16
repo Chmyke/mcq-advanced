@@ -1,5 +1,6 @@
-# Builds the Windows installer of the two desktop programs (Studio and player) into target/dist:
-# MCQ-Advanced-Setup-<version>.exe and its line in target/dist/SHA256-windows.txt.
+# Builds the two Windows installers into target/dist, with their lines in SHA256-windows.txt:
+# MCQ-Advanced-Setup-<version>.exe, the teacher's (Studio and candidate program), then
+# MCQ-Advanced-Candidate-Setup-<version>.exe, the candidate program alone.
 # Needs Inno Setup 6 (ISCC.exe). The version is the workspace's, from Cargo.toml.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-windows.ps1
 # Keep this file pure ASCII.
@@ -26,11 +27,17 @@ try {
 
 $compiler = Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-& $compiler /Q "/DAppVersion=$version" (Join-Path $root 'packaging/windows/mcq-advanced.iss')
-if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-$name = "MCQ-Advanced-Setup-$version.exe"
-$setup = Join-Path $root "target/dist/$name"
-$hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
-[IO.File]::WriteAllText((Join-Path $root 'target/dist/SHA256-windows.txt'), "$hash  $name`n", (New-Object Text.UTF8Encoding($false)))
-Write-Output "Installer: $setup"
-Write-Output "SHA256: $hash"
+$script = Join-Path $root 'packaging/windows/mcq-advanced.iss'
+$sums = ''
+foreach ($installer in @(
+        @{ Name = "MCQ-Advanced-Setup-$version.exe"; Defines = @() },
+        @{ Name = "MCQ-Advanced-Candidate-Setup-$version.exe"; Defines = @('/DCandidate') })) {
+    & $compiler /Q "/DAppVersion=$version" @($installer.Defines) $script
+    if ($LASTEXITCODE -ne 0) { throw "Compilation of $($installer.Name) failed" }
+    $setup = Join-Path $root "target/dist/$($installer.Name)"
+    $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+    $sums += "$hash  $($installer.Name)`n"
+    Write-Output "Installer: $setup"
+    Write-Output "SHA256: $hash"
+}
+[IO.File]::WriteAllText((Join-Path $root 'target/dist/SHA256-windows.txt'), $sums, (New-Object Text.UTF8Encoding($false)))

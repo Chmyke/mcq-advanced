@@ -5,8 +5,8 @@ students know. A teacher writes a quiz, the editor points out badly written ques
 typed, students take it on any device without an account, and the teacher drops their copies in to
 get the marks, the class statistics and what to teach again, theme by theme.
 
-**Ready to use.** The Studio (writing, publishing, correcting and class analysis) and the player
-(taking the quiz) run in the browser, with nothing to install, and as desktop programs for Windows
+**Ready to use.** The Studio (writing, publishing, correcting and class analysis) and the candidate
+program (taking the quiz, also called the player) run in the browser, with nothing to install, and as desktop programs for Windows
 and Linux: [download them](https://mickaelmancini.com/mcq-advanced/#telecharger) or take them from
 the [GitHub releases](https://github.com/Chmyke/mcq-advanced/releases/latest), the same files with
 their SHA-256.
@@ -113,7 +113,7 @@ the first line of input. See [security](SECURITY.md) for what is guaranteed and 
 ## Taking a paper
 
 The player opens a `.mcqpack` file, or a link such as `index.html?paper=exam.mcqpack`. It shows the
-teacher's fingerprint, asks for the student's name and the opening code if there is one, then runs the exam:
+paper's title and mode, asks for the student's name and the opening code if there is one, then runs the exam:
 coloured code, images, sound and video, single and multiple answers (announced before reading),
 flags for review, a clickable bar of the questions, keyboard keys, light and dark themes, larger text, and a save
 after every click so a closed tab loses nothing. At the end it seals the copy for the teacher;
@@ -170,8 +170,7 @@ preview exactly as students will see it, on a computer or a phone, light or dark
 text stays the file format, exported on demand; a file the reader cannot understand is refused
 with its first error and line. Images, sounds and videos are dropped, pasted, chosen or recorded
 from the microphone, each with its text alternative. Publishing builds the signed
-package, its opening and end codes, and a sheet to print for the exam room with the teacher's
-fingerprint. The draft is kept in the browser after every change; the paper and its media go in
+package, its opening and end codes, and a sheet to print for the exam room. The draft is kept in the browser after every change; the paper and its media go in
 and out as one `.qcmz` file.
 
 ```powershell
@@ -196,7 +195,9 @@ teacher clears them. Each student gets a printable revision sheet; `notes.csv`,
 
 ## Desktop downloads
 
-The website offers both desktop programs, the Studio and the player, for Windows and Linux (x64).
+The website offers two downloads for Windows and Linux (x64): the teacher's, with the Studio and
+the candidate program (MCQ Advanced Candidate, the desktop player), and the candidate's, with the
+candidate program alone, for students who only take papers.
 Each build lists the licenses of the crates it links in its own notices:
 `packaging/windows/THIRD-PARTY-NOTICES.txt` and `packaging/linux/THIRD-PARTY-NOTICES.txt`, kept
 current by `tools/notices.ps1` like the web one.
@@ -205,10 +206,11 @@ current by `tools/notices.ps1` like the web one.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-windows.ps1
 ```
 
-builds `target/dist/MCQ-Advanced-Setup-<version>.exe`, a per-user installer made with Inno Setup 6.
-The Linux archive is built and started on Ubuntu 22.04 by the `Build` workflow, which checks
-every push on Windows and Linux; `tools/fetch-linux.ps1` downloads the archive of a commit into
-`target/dist` and checks its hash. Neither is signed with a code-signing certificate.
+builds both per-user installers, made with Inno Setup 6 from one script:
+`target/dist/MCQ-Advanced-Setup-<version>.exe` (teacher) and
+`target/dist/MCQ-Advanced-Candidate-Setup-<version>.exe` (candidate). The two Linux archives are built and started on Ubuntu 22.04 by the `Build` workflow, which checks
+every push on Windows and Linux; `tools/fetch-linux.ps1` downloads the archives of a commit into
+`target/dist` and checks their hashes. Neither is signed with a code-signing certificate.
 
 A version ships in one command, once its section of [CHANGELOG.md](CHANGELOG.md) is written:
 
@@ -222,9 +224,11 @@ and deploys it, then `tools/release-github.ps1` publishes the same files as the 
 byte for byte, and checks GitHub's digests against the site's `SHA256.txt`. Run again after a
 failure, it skips what is done.
 
-Both programs carry the website's icon, `packaging/icons/mcq-advanced.svg`: `tools/icons.ps1`
-renders it into the PNG used by the Linux windows and menus and the ICO embedded in the Windows
-programs (`build.rs`) and installer.
+Each program has its own icon, so that its role shows at a glance: `packaging/icons/mcq-studio.svg`
+(blue, a pencil and bars: write and analyse) and `packaging/icons/mcq-candidate.svg` (green, ticked
+boxes: take the paper). `tools/icons.ps1` renders each into the PNG used by the Linux windows and
+menus and the ICO embedded in the Windows program (`build.rs`) and its installer.
+`packaging/icons/mcq-advanced.svg` stays the website's icon.
 
 ## Building and checking
 

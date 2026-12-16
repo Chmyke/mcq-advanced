@@ -21,7 +21,7 @@ photograph or a memory dump. The guarantees below hold within that limit.
 |---|---|
 | Reading the paper before the exam | With an opening code, the paper is encrypted and opens with the code the teacher gives when the exam starts. The code is an option: without it, anyone with the file reads the questions, never the answers. |
 | Reading the answers during the exam | The answer key is encrypted apart, with a key students do not have. Correct flags, explanations and rules are absent from the student copy; only the number of options to tick is announced. |
-| Circulating a forged paper | Every package is signed by the teacher. The player shows the teacher's fingerprint, also printed on the room sheet: a forged package shows another one. |
+| Circulating a forged paper | Every package is signed. A copy taken on a paper signed by someone else is sealed for that other key: the teacher's Correct cannot open it and says so, so the forgery shows at correction. The player no longer shows a fingerprint to compare: no student did, and the teacher hands the file out directly. |
 | Altering a package or a copy | Any changed byte makes the signature or the authenticated encryption fail; the file is refused. |
 | Reading or forging another student's copy | A copy is sealed for the teacher's key alone, so no one else reads it. The student's name is declared, as on paper: a copy handed in under another name is not detected by the file itself. |
 | Copying from a neighbour | Questions and options are shuffled per student unless the teacher turns it off: neighbours see them in different orders. |
@@ -101,8 +101,8 @@ each file and check that it is refused.
 
 ## For teachers
 
-- Print the fingerprint on the room sheet, and ask students to compare it with the one their
-  player shows.
+- Hand the package out yourself (shared drive, class page, USB key): Correct refuses any copy
+  taken on a paper signed by another key.
 - Give the opening code when the exam starts, not before.
 - Reveal the end code only once every copy has been handed in. Forgot to note it? Load the
   package in the Studio's Correct space with your identity: it shows the code again.

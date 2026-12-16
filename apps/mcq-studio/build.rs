@@ -2,7 +2,7 @@
 //! show them. Resource 32512 is the one the desktop window takes its own icon from.
 
 fn main() {
-    let icon = "../../packaging/icons/mcq-advanced.ico";
+    let icon = "../../packaging/icons/mcq-studio.ico";
     println!("cargo:rerun-if-changed={icon}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

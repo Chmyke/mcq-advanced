@@ -1056,7 +1056,7 @@ pub static EN: Texts = Texts {
     distribute_title: "How students take it",
     distribute_steps: [
         "Send {file} to your students (school platform, email, USB key) or put it online.",
-        "They open it in the player, in any browser, nothing to install: https://mickaelmancini.com/mcq-advanced/player/ (or in the MCQ Advanced app).",
+        "They open it in the player, in any browser, nothing to install: https://mickaelmancini.com/mcq-advanced/player/ (or in the MCQ Advanced Candidate app).",
         "When the exam starts, give the opening code: it is on the room sheet below.",
         "At the end, each student saves their copy (a .mcqres file) and sends it to you: open them in Correct.",
     ],
@@ -1082,7 +1082,7 @@ pub static EN: Texts = Texts {
     sheet_duration: "Duration",
     no_limit: "no limit",
     sheet_steps: [
-        "Open the paper in the player: https://mickaelmancini.com/mcq-advanced/player/ (or the MCQ Advanced app).",
+        "Open the paper in the player: https://mickaelmancini.com/mcq-advanced/player/ (or the MCQ Advanced Candidate app).",
         "Type your name, then the opening code.",
         "When done, hand in, save your copy and send the file to your teacher.",
     ],
@@ -1499,7 +1499,7 @@ pub static FR: Texts = Texts {
     distribute_title: "Comment les candidats le passent",
     distribute_steps: [
         "Envoyez {file} à vos candidats (ENT, messagerie, clé USB) ou mettez-le en ligne.",
-        "Ils l'ouvrent dans le lecteur, dans n'importe quel navigateur, sans rien installer : https://mickaelmancini.com/mcq-advanced/player/ (ou dans l'application MCQ Advanced).",
+        "Ils l'ouvrent dans le lecteur, dans n'importe quel navigateur, sans rien installer : https://mickaelmancini.com/mcq-advanced/player/ (ou dans l'application MCQ Advanced Candidat).",
         "Au début de l'épreuve, donnez le code d'ouverture : il est sur la fiche de salle ci-dessous.",
         "À la fin, chaque candidat enregistre sa copie (un fichier .mcqres) et vous l'envoie : ouvrez-les dans Corriger.",
     ],
@@ -1525,7 +1525,7 @@ pub static FR: Texts = Texts {
     sheet_duration: "Durée",
     no_limit: "sans limite",
     sheet_steps: [
-        "Ouvrez le sujet dans le lecteur : https://mickaelmancini.com/mcq-advanced/player/ (ou l'application MCQ Advanced).",
+        "Ouvrez le sujet dans le lecteur : https://mickaelmancini.com/mcq-advanced/player/ (ou l'application MCQ Advanced Candidat).",
         "Saisissez votre nom, puis le code d'ouverture.",
         "À la fin, rendez votre copie, enregistrez-la et envoyez le fichier à votre enseignant.",
     ],

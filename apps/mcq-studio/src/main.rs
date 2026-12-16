@@ -13,7 +13,7 @@ fn main() {
         // On Windows the window takes its icon from the program's resource (build.rs).
         #[cfg(not(windows))]
         let config = match dioxus::desktop::icon_from_memory::<dioxus::desktop::tao::window::Icon>(
-            include_bytes!("../../../packaging/icons/mcq-advanced-256.png"),
+            include_bytes!("../../../packaging/icons/mcq-studio-256.png"),
         ) {
             Ok(icon) => config.with_icon(icon),
             Err(_) => config,

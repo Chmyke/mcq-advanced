@@ -1,8 +1,9 @@
 # Checks every change on GitHub's machines. Windows runs the repository's single check
 # (tools/check.ps1: format, lints, tests, WebAssembly builds, layout in a real browser). Linux
-# lints and tests the desktop build, checks that both programs start, and packs them into
-# mcq-advanced-<version>-linux-x86_64.tar.gz with its SHA-256 line: tools/fetch-linux.ps1 takes
-# that archive from the run of the commit being released.
+# lints and tests the desktop build, checks that both programs start, and packs two archives
+# with their SHA-256 lines: mcq-advanced-<version>-linux-x86_64.tar.gz (the teacher's: Studio and
+# candidate program) and mcq-advanced-candidate-<version>-linux-x86_64.tar.gz (the candidate
+# program alone). tools/fetch-linux.ps1 takes them from the run of the commit being released.
 name: Build
 
 on:
@@ -74,16 +75,21 @@ jobs:
       - name: Pack
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          name="mcq-advanced-$version-linux-x86_64"
-          mkdir -p "dist/$name"
-          cp target/release/mcq-studio target/release/mcq-player "dist/$name/"
-          cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/README.txt packaging/linux/THIRD-PARTY-NOTICES.txt "dist/$name/"
-          cp LICENSE "dist/$name/LICENSE.txt"
-          mkdir "dist/$name/icons"
-          cp packaging/icons/mcq-advanced-256.png "dist/$name/icons/mcq-advanced.png"
-          cp packaging/icons/mcq-advanced.svg "dist/$name/icons/mcq-advanced.svg"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && sha256sum "$name.tar.gz" | awk '{ print toupper($1) "  " $2 }' > SHA256-linux.txt)
+          # archive name, programs, icons
+          pack() {
+            mkdir -p "dist/$1/icons"
+            for app in $2; do cp "target/release/$app" "dist/$1/"; done
+            for icon in $3; do
+              cp "packaging/icons/$icon-256.png" "dist/$1/icons/$icon.png"
+              cp "packaging/icons/$icon.svg" "dist/$1/icons/$icon.svg"
+            done
+            cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/README.txt packaging/linux/THIRD-PARTY-NOTICES.txt "dist/$1/"
+            cp LICENSE "dist/$1/LICENSE.txt"
+            tar -C dist -czf "dist/$1.tar.gz" "$1"
+          }
+          pack "mcq-advanced-$version-linux-x86_64" "mcq-studio mcq-player" "mcq-studio mcq-candidate"
+          pack "mcq-advanced-candidate-$version-linux-x86_64" "mcq-player" "mcq-candidate"
+          (cd dist && sha256sum "mcq-advanced-$version-linux-x86_64.tar.gz" "mcq-advanced-candidate-$version-linux-x86_64.tar.gz" | awk '{ print toupper($1) "  " $2 }' > SHA256-linux.txt)
           cat dist/SHA256-linux.txt
       - uses: actions/upload-artifact@v4
         with:

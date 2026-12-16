@@ -3,6 +3,21 @@
 What a teacher or a student notices in each desktop version. `tools/release-github.ps1` takes the
 section of a version as the notes of its GitHub release, and refuses a version without one.
 
+## 0.5.1
+
+- Two downloads: the teacher's (the Studio and the candidate program) and the candidate's (the
+  candidate program alone), so a student no longer installs the Studio to take a paper.
+- The student's program is now called MCQ Advanced Candidate (Candidat in French), and each
+  program has its own icon: blue with a pencil and bars for the Studio, green with ticked boxes
+  for the candidate program.
+- The opening screen no longer shows a teacher fingerprint to compare: students never did, and a
+  copy taken on a paper signed by someone else is still refused at correction.
+- The EXAM pill keeps its shape on the opening screen and in Correct.
+- A copy to look at closely says why under the student's name (left the window three times, same
+  answers as another student...), the whole sentence on hover.
+- The teacher key says in three lines what it is for, how to get one and why to keep it.
+- In Write, "shown to the student in the correction" is said quietly after the field's name.
+
 ## 0.5.0
 
 - The class analysis shows the statistics of the marks (mean, median, standard deviation, lowest
