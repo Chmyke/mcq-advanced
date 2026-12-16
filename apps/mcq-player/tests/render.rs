@@ -1217,3 +1217,126 @@ fn the_mark_is_shown_to_the_tenth_with_the_language_separator() {
     );
     assert_eq!(mark_text(15.96, Lang::Fr.texts()), "16");
 }
+
+/// Points read in question points, two decimals at most, a true minus sign (S1-03).
+#[test]
+fn points_read_as_question_points() {
+    let fr = Lang::Fr.texts();
+    assert_eq!(render::points(0.5, fr), "0,5");
+    assert_eq!(render::points(1.0, fr), "1");
+    assert_eq!(render::points(1.0 / 3.0, fr), "0,33");
+    assert_eq!(render::points(-0.25, fr), "\u{2212}0,25");
+    assert_eq!(render::points(-0.001, fr), "0");
+    assert_eq!(render::point_unit(1.5, fr), "point");
+    assert_eq!(render::point_unit(2.0, fr), "points");
+    assert_eq!(render::point_unit(1.5, Lang::En.texts()), "points");
+}
+
+/// "Answer everything" only when a blind guess pays on average (S3-11).
+#[test]
+fn the_guessing_advice_follows_the_scoring() {
+    let fr = Lang::Fr.texts();
+    let mut paper = opened().paper;
+    paper.penalty = 0.0;
+    assert_eq!(render::guess_text(&paper, fr), fr.advice_free);
+    // With n options, a guess earns 1/n and costs (n - 1)/n of the penalty: even at 1/(n - 1).
+    let n = paper.max_option_count() as f32;
+    paper.penalty = 0.5 / (n - 1.0);
+    paper.unanswered_penalty = 0.0;
+    assert_eq!(render::guess_text(&paper, fr), fr.advice_better);
+    paper.penalty = 1.0 / (n - 1.0);
+    assert_eq!(render::guess_text(&paper, fr), fr.advice_even);
+    paper.penalty = 1.0;
+    assert_eq!(render::guess_text(&paper, fr), fr.advice_tick_only);
+    paper.unanswered_penalty = 0.25;
+    assert_eq!(render::guess_text(&paper, fr), fr.advice_with_idea);
+    let scoring = render::scoring_text(&paper, fr);
+    assert!(
+        scoring.contains("Une réponse fausse retire 1 point."),
+        "{scoring}"
+    );
+    assert!(scoring.contains("0,25 point"), "{scoring}");
+}
+
+/// The extra time declared stays in sight during the exam (S2-13).
+#[test]
+fn the_extra_time_is_recalled_with_its_total() {
+    let fr = Lang::Fr.texts();
+    assert_eq!(render::extension_line(TimeExtension::None, 600, fr), None);
+    assert_eq!(
+        render::extension_line(TimeExtension::Third, 800, fr).as_deref(),
+        Some("Temps majoré\u{a0}: +1/3, 13 min 20 s")
+    );
+}
+
+/// The correction marks each option once: ticked and right, missed, ticked by mistake; points
+/// per question, and the paper's number when the order was shuffled (S1-04, S2-06).
+#[test]
+fn the_correction_marks_missed_answers_apart_and_counts_points() {
+    use mcq_player::review::{Verdict, paper_numbers, question_points};
+    assert_eq!(Verdict::of(true, false), Verdict::Missed);
+    assert_eq!(Verdict::of(false, true), Verdict::Wrong);
+    let bytes = package(true);
+    let opened = Opened::from_package(&bytes, "").expect("open");
+    let full = mcq_crypto::open_answer_key(&bytes, mcq_crypto::KeyUnlock::Practice).expect("key");
+    let mut session = Session::new(&opened.paper, opened.header.paper_id, "Alex Example");
+    let at = session
+        .items
+        .iter()
+        .position(|i| i.question_id == "code-sum-of-squares")
+        .expect("q");
+    session.go_to(at);
+    let right = session.items[at]
+        .option_order
+        .iter()
+        .find(|id| {
+            full.question("code-sum-of-squares")
+                .and_then(|q| q.option(id))
+                .is_some_and(|o| o.is_correct)
+        })
+        .cloned()
+        .expect("a right option");
+    session.toggle(&opened.paper, &right);
+    let copy = session.submit();
+    let result = mcq_grade::grade(&full, &copy.answers, copy.elapsed_seconds, copy.extension);
+    let got = question_points(&full, &result, "code-sum-of-squares").expect("graded");
+    assert!(got > 0.0 && got < 1.0, "part of the point: {got}");
+    let blank = session
+        .items
+        .iter()
+        .find(|i| i.selected.is_empty())
+        .expect("a blank");
+    assert_eq!(
+        question_points(&full, &result, &blank.question_id),
+        Some(-0.0)
+    );
+    let numbers = paper_numbers(&full, &session);
+    let in_order = session
+        .items
+        .iter()
+        .enumerate()
+        .all(|(k, i)| full.questions.get(k).is_some_and(|q| q.id == i.question_id));
+    assert_eq!(numbers.is_none(), in_order);
+    let html = render(move || {
+        let mut state = mcq_player::review::ReviewState::opening(&session, &result);
+        state.apply(mcq_player::review::ReviewAction::Go(at), &session, &result);
+        mcq_player::review::review_screen(
+            &full,
+            &session,
+            &result,
+            &state,
+            Lang::Fr.texts(),
+            opened.content(),
+            EventHandler::new(|_| {}),
+        )
+    });
+    assert!(html.contains("verdict-missed"), "{html}");
+    assert!(html.contains("oubliée"), "{html}");
+    assert!(html.contains("Bonnes cases cochées"), "{html}");
+    assert!(
+        html.contains("<details class=\"explanation\">") || !html.contains("verdict-other"),
+        "{html}"
+    );
+    let faults = mcq_player::icon::contract_faults(&html);
+    assert!(faults.is_empty(), "{faults:#?}");
+}
