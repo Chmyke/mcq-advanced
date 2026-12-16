@@ -437,6 +437,15 @@ fn a_synthetic_class_reveals_exactly_what_was_planted() {
     // the doubtful key is the only thing said about its question.
     assert!(!report.findings.iter().any(|f| matches!(f,
         Finding::Trap { question, .. } if question.starts_with(&planted.weak_theme))));
+    // A large class only hears of confirmed confusions, and single-answer questions forget
+    // nothing.
+    assert!(!report.findings.iter().any(|f| matches!(
+        f,
+        Finding::Trap {
+            confirmed: false,
+            ..
+        } | Finding::Forgotten { .. }
+    )));
     let about_faulty = report
         .findings
         .iter()
@@ -923,4 +932,262 @@ fn reported_questions_come_first_for_the_teacher() {
             .iter()
             .any(|f| matches!(f, Finding::Reported { .. }))
     );
+}
+
+/// A true or false question: option 1 true (the key), option 2 false.
+fn true_false() -> Paper {
+    let mut p = paper(1, 1);
+    p.questions[0].options.truncate(2);
+    p
+}
+
+#[test]
+fn a_class_that_believes_a_false_statement_shares_a_confusion() {
+    // Five copies, three believe the false statement: the case chance alone cannot rule out on
+    // five copies, shown as a confusion to confirm, never as "none".
+    let p = true_false();
+    let picks = [1, 1, 1, 0, 0];
+    let copies: Vec<Copy> = picks
+        .iter()
+        .enumerate()
+        .map(|(k, pick)| copy(&p, &format!("S{k}"), &[Some(*pick)], 600))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(
+        report.findings.contains(&Finding::Trap {
+            question: "q0".into(),
+            option: "q0-o2".into(),
+            rate: 0.6,
+            confirmed: false,
+        }),
+        "{:#?}",
+        report.findings
+    );
+    // Forty copies, thirty of them wrong: confirmed beyond a coin toss.
+    let copies: Vec<Copy> = (0..40)
+        .map(|k| copy(&p, &format!("S{k:02}"), &[Some(usize::from(k < 30))], 600))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(report.findings.iter().any(|f| matches!(f,
+        Finding::Trap { confirmed: true, rate, .. } if close(*rate, 0.75))));
+    // A minority wrong on a true or false question is a hard question, not a shared idea.
+    let copies: Vec<Copy> = (0..10)
+        .map(|k| copy(&p, &format!("S{k}"), &[Some(usize::from(k < 4))], 600))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::Trap { .. }))
+    );
+}
+
+#[test]
+fn a_small_class_hears_of_a_confusion_chance_cannot_rule_out_yet() {
+    let p = paper(1, 1);
+    // Three of five on the same distractor: (1/3)^3 is 0.037, not under 1 %.
+    let picks = [2, 2, 2, 0, 0];
+    let copies: Vec<Copy> = picks
+        .iter()
+        .enumerate()
+        .map(|(k, pick)| copy(&p, &format!("S{k}"), &[Some(*pick)], 600))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(report.findings.iter().any(|f| matches!(f,
+        Finding::Trap { option, confirmed: false, .. } if option == "q0-o3")));
+    // Wrong answers spread evenly over the distractors: a hard question, nothing shared.
+    let picks = [1, 2, 3, 1, 2, 3, 0, 0];
+    let copies: Vec<Copy> = picks
+        .iter()
+        .enumerate()
+        .map(|(k, pick)| copy(&p, &format!("S{k}"), &[Some(*pick)], 600))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::Trap { .. }))
+    );
+}
+
+#[test]
+fn shares_of_an_option_count_the_whole_class_blanks_included() {
+    let p = paper(1, 1);
+    let picks = [Some(0), Some(0), Some(1), None];
+    let copies: Vec<Copy> = picks
+        .iter()
+        .enumerate()
+        .map(|(k, pick)| copy(&p, &format!("S{k}"), &[*pick], 600))
+        .collect();
+    let q = &analyse(&p, ID, &copies).questions[0];
+    assert!(close(q.facility, 0.5) && close(q.options[0].class_rate, 0.5));
+    assert!(
+        close(q.options[0].rate, 2.0 / 3.0),
+        "answers given, as before"
+    );
+    assert!(close(q.blank_rate(), 0.25));
+    assert_eq!(q.top_wrong().map(|o| o.id.as_str()), Some("q0-o2"));
+    assert_eq!((q.right, q.partial), (2, 0));
+}
+
+/// A multiple-answer question: options 1 to 3 right, option 4 wrong, partial credit.
+fn several_right() -> Paper {
+    let mut p = paper(1, 1);
+    p.scoring = mcq_model::Scoring::Partial;
+    for (k, o) in p.questions[0].options.iter_mut().enumerate() {
+        o.is_correct = k < 3;
+    }
+    p
+}
+
+fn ticks(p: &Paper, name: &str, picked: &[usize]) -> Copy {
+    let mut c = copy(p, name, &[Some(0)], 600);
+    c.submission.answers[0].selected = picked
+        .iter()
+        .map(|k| p.questions[0].options[*k].id.clone())
+        .collect();
+    c
+}
+
+#[test]
+fn a_right_answer_many_forget_to_tick_is_a_shared_confusion() {
+    let p = several_right();
+    // Four of six forget option 3; options 1 and 2 are always ticked.
+    let copies: Vec<Copy> = (0..6)
+        .map(|k| {
+            let picked: &[usize] = if k < 4 { &[0, 1] } else { &[0, 1, 2] };
+            ticks(&p, &format!("S{k}"), picked)
+        })
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    let forgotten: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| matches!(f, Finding::Forgotten { .. }))
+        .collect();
+    assert_eq!(
+        forgotten,
+        vec![&Finding::Forgotten {
+            question: "q0".into(),
+            option: "q0-o3".into(),
+            rate: 4.0 / 6.0,
+        }]
+    );
+    let questions = csv::questions(&p, &report, &csv::FR);
+    assert!(questions.contains("SOUVENT OUBLIÉE"), "{questions}");
+    // Every right option missed alike: a hard question, no single case singled out.
+    let copies: Vec<Copy> = (0..6)
+        .map(|k| ticks(&p, &format!("S{k}"), &[k % 3]))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::Forgotten { .. }))
+    );
+}
+
+#[test]
+fn any_question_can_accept_an_option_as_well() {
+    // No finding at all on q0: the teacher still decides.
+    let p = paper(2, 1);
+    let copies = [
+        copy(&p, "A", &[Some(0), Some(0)], 600),
+        copy(&p, "B", &[Some(1), Some(0)], 600),
+        copy(&p, "C", &[Some(2), Some(0)], 600),
+    ];
+    let plain = analyse(&p, ID, &copies);
+    let marks = |r: &Report| r.students.iter().map(|s| s.mark).collect::<Vec<f32>>();
+    assert_eq!(marks(&plain), vec![20.0, 10.0, 10.0]);
+    let accepted = analyse_with(
+        &p,
+        ID,
+        &copies,
+        &[Adjustment::accept_also("q0", &["q0-o2"])],
+    );
+    assert_eq!(
+        marks(&accepted),
+        vec![20.0, 20.0, 10.0],
+        "B right, C still wrong"
+    );
+    assert_eq!(
+        accepted.questions[0].options[1].picked, 1,
+        "what was ticked stays"
+    );
+    let sheet = sheet::revision_sheet(&p, &accepted, &accepted.students[2], &copies[2]);
+    assert_eq!(sheet.mistakes[0].accepted, vec!["q0-o2".to_string()]);
+    assert_eq!(sheet.mistakes[0].number, 1);
+    let questions = csv::questions(&p, &accepted, &csv::EN);
+    assert!(questions.contains("ALSO ACCEPTED: Option 1"), "{questions}");
+    // Neutralized and replaced too, on a question nobody flagged.
+    let neutral = analyse_with(&p, ID, &copies, &[Adjustment::neutralize("q0")]);
+    assert_eq!(marks(&neutral), vec![20.0, 20.0, 20.0]);
+    assert_eq!(neutral.graded_questions(), 1);
+    let rekeyed = analyse_with(&p, ID, &copies, &[Adjustment::rekey("q0", &["q0-o3"])]);
+    assert_eq!(marks(&rekeyed), vec![10.0, 10.0, 20.0]);
+    // The timeline judges with the decisions too.
+    let mut b = copies[1].submission.clone();
+    b.log = vec![mcq_model::LogEntry::new(
+        5,
+        mcq_model::LogKind::Tick,
+        "q0",
+        "q0-o2",
+    )];
+    let (key, applied) = mcq_analysis::decision::apply(&p, &accepted.adjustments);
+    let timeline = mcq_analysis::timeline::timeline_with(&key, &applied, &b);
+    assert!(matches!(
+        timeline.moments[0].event,
+        mcq_analysis::timeline::Event::Answer {
+            status: mcq_grade::Status::Correct,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn marks_are_summed_up_and_counted_by_bars() {
+    let p = paper(5, 1);
+    let copies: Vec<Copy> = (0..=5)
+        .map(|right| scored(&p, &format!("S{right}"), right))
+        .collect();
+    let report = analyse(&p, ID, &copies);
+    let marks = report.marks().expect("marks");
+    assert_eq!((marks.count, marks.min, marks.max), (6, 0.0, 20.0));
+    assert!(close(marks.mean, 10.0) && close(marks.median, 10.0));
+    // 0, 4, 8, 12, 16, 20: squares 280, sample standard deviation sqrt(280 / 5).
+    assert!(close(marks.std_dev.unwrap_or(0.0), 56.0_f64.sqrt()));
+    let counts: Vec<usize> = report.histogram().iter().map(|b| b.count).collect();
+    assert_eq!(counts, vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 1]);
+    assert_eq!(report.left_out(), 0);
+}
+
+#[test]
+fn spreadsheets_add_the_screens_columns_after_the_earlier_ones() {
+    let mut p = paper(2, 1);
+    p.questions[0].body = vec![mcq_model::Block::Text(
+        r"Combien vaut $\frac{1}{2}$ ?".into(),
+    )];
+    let mut c = copy(&p, "Alex", &[Some(0), Some(1)], 145);
+    c.submission.elapsed_seconds = 145;
+    let report = analyse(&p, ID, std::slice::from_ref(&c));
+    let notes = csv::notes(&p, &report, &csv::FR);
+    let header = notes.lines().next().unwrap_or_default();
+    assert!(
+        header.starts_with("\u{feff}Nom;Note /20;Justes;Fausses;Sans réponse;Minutes;Dépassement (min);Sorties de fenêtre;Anomalies;En partie justes;Durée (min:s);Questions notées;Theme 0 %"),
+        "{header}"
+    );
+    assert!(
+        notes.contains("Alex;10,0;1;1;0;2;0;0;;0;2:25;2;"),
+        "{notes}"
+    );
+    let questions = csv::questions(&p, &report, &csv::FR);
+    assert!(
+        questions.contains("Combien vaut 1/2 ?;1;Theme 0;3 Appliquer;100,0;0,0;0,0;"),
+        "{questions}"
+    );
+    assert!(questions.contains(";bonne réponse\n"), "{questions}");
+    assert!(!questions.contains("\\frac"), "{questions}");
 }

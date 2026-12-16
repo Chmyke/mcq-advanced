@@ -24,6 +24,73 @@ pub fn median(values: &[f64]) -> Option<f64> {
     })
 }
 
+/// Sample standard deviation (divided by n - 1), as spreadsheets give it (`STDEV`, `ECARTYPE`);
+/// `None` under two values.
+pub fn std_dev(values: &[f64]) -> Option<f64> {
+    if values.len() < 2 {
+        return None;
+    }
+    let m = mean(values)?;
+    let squares: f64 = values.iter().map(|v| (v - m) * (v - m)).sum();
+    Some((squares / (values.len() - 1) as f64).sqrt())
+}
+
+/// The figures a teacher reads first on a set of marks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+    pub count: usize,
+    pub mean: f64,
+    pub median: f64,
+    /// `None` for a single mark.
+    pub std_dev: Option<f64>,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// `None` without any value.
+pub fn summary(values: &[f64]) -> Option<Summary> {
+    Some(Summary {
+        count: values.len(),
+        mean: mean(values)?,
+        median: median(values)?,
+        std_dev: std_dev(values),
+        min: values.iter().copied().fold(f64::INFINITY, f64::min),
+        max: values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    })
+}
+
+/// One bar of a histogram: the values from `from` (included) to `to` (excluded, except for the
+/// last bar, which holds the top of the scale).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bin {
+    pub from: f64,
+    pub to: f64,
+    pub count: usize,
+}
+
+/// The values counted in bars of `width` from 0 to `top`: on 20 in bars of 2, ten bars, a 20 in
+/// the last one with the 18s and 19s. A value off the scale counts in the nearest bar.
+pub fn histogram(values: &[f64], width: f64, top: f64) -> Vec<Bin> {
+    if width <= 0.0 || top <= 0.0 {
+        return Vec::new();
+    }
+    // WHY: a small positive count of bars, rounded up so the top is always covered.
+    let bars = (top / width).ceil().clamp(1.0, 1000.0) as usize;
+    let mut bins: Vec<Bin> = (0..bars)
+        .map(|k| Bin {
+            from: k as f64 * width,
+            to: ((k + 1) as f64 * width).min(top),
+            count: 0,
+        })
+        .collect();
+    for value in values {
+        // WHY: floored and clamped into the bars before the cast.
+        let k = (value / width).floor().clamp(0.0, (bars - 1) as f64) as usize;
+        bins[k].count += 1;
+    }
+    bins
+}
+
 /// Pearson correlation; `None` when either side does not vary.
 pub fn correlation(x: &[f64], y: &[f64]) -> Option<f64> {
     if x.len() != y.len() || x.len() < 2 {
@@ -111,6 +178,39 @@ mod tests {
         assert!(close(variance(&[1.0, 3.0]).unwrap_or(0.0), 1.0));
         assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
         assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), Some(2.5));
+    }
+
+    #[test]
+    fn spread_and_extremes() {
+        assert_eq!(std_dev(&[12.0]), None);
+        // 2, 4, 4, 4, 5, 5, 7, 9: mean 5, squares 32, divided by 7.
+        let marks = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];
+        assert!(close(
+            std_dev(&marks).unwrap_or(0.0),
+            (32.0_f64 / 7.0).sqrt()
+        ));
+        let s = summary(&marks).expect("summary");
+        assert_eq!((s.count, s.min, s.max), (8, 2.0, 9.0));
+        assert!(close(s.mean, 5.0) && close(s.median, 4.5));
+        assert_eq!(summary(&[]), None);
+    }
+
+    #[test]
+    fn histogram_bars_cover_the_scale() {
+        let bins = histogram(
+            &[0.0, 1.9, 2.0, 9.99, 10.0, 19.5, 20.0, 25.0, -1.0],
+            2.0,
+            20.0,
+        );
+        assert_eq!(bins.len(), 10);
+        let counts: Vec<usize> = bins.iter().map(|b| b.count).collect();
+        assert_eq!(counts, vec![3, 1, 0, 0, 1, 1, 0, 0, 0, 3]);
+        assert_eq!((bins[9].from, bins[9].to), (18.0, 20.0));
+        // A width that does not divide the scale: the last bar stops at the top.
+        let bins = histogram(&[20.0], 3.0, 20.0);
+        assert_eq!(bins.len(), 7);
+        assert_eq!((bins[6].from, bins[6].to, bins[6].count), (18.0, 20.0, 1));
+        assert!(histogram(&[1.0], 0.0, 20.0).is_empty());
     }
 
     #[test]

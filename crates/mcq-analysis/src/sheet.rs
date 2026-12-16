@@ -23,8 +23,12 @@ pub struct ThemeLine {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mistake {
+    /// 1-based, in the paper's order: the teacher's numbering, as in the analysis.
+    pub number: usize,
     /// The question from the answer key: statement, options, explanations, rule.
     pub question: Question,
+    /// Options the teacher accepted as well as the key.
+    pub accepted: Vec<String>,
     /// Option ids the student ticked; empty for a blank.
     pub chosen: Vec<String>,
     /// The analysis doubts the key: the sheet must not assert the answer before the teacher
@@ -105,6 +109,12 @@ pub fn revision_sheet(
                 question.course_ref.clone()
             };
             Some(Mistake {
+                number: paper
+                    .questions
+                    .iter()
+                    .position(|q| q.id == question.id)
+                    .map_or(0, |i| i + 1),
+                accepted: crate::decision::accepted(&report.adjustments, &question.id).to_vec(),
                 question,
                 chosen,
                 key_in_doubt,

@@ -2,9 +2,10 @@
 //! and `questions.csv`. UTF-8 with a byte order mark, `;` between fields, `\n` between lines,
 //! numbers with one decimal, so spreadsheet software opens them as they are.
 //!
-//! Statements and options stay as written in the paper, Markdown and LaTeX included: a cell
-//! cannot draw a formula, and `$\frac{5}{6}$` or `` `7` `` says more than `\frac{5}{6}` or `7`
-//! with its delimiters stripped.
+//! The earlier tool's columns keep their place and meaning, so what read its files still reads
+//! these; the columns the screen adds (partly right, exact duration, theme names, shares of the
+//! whole class) come after them. Statements and options are written as readable text, a formula
+//! as by hand: a cell cannot draw `$\frac{5}{6}$`, and `5/6` reads at once.
 
 use mcq_model::{Level, Paper, TimeExtension};
 
@@ -25,6 +26,17 @@ pub struct Labels {
     pub notes_header: [&'static str; 9],
     pub themes_header: [&'static str; 10],
     pub questions_header: [&'static str; 11],
+    /// After the earlier tool's columns of `notes.csv`, before the themes: partly right answers,
+    /// the exact duration (minutes and seconds), the questions that count in the mark.
+    pub notes_extra: [&'static str; 3],
+    /// After the earlier tool's columns of `questions.csv`: the question's number, its theme by
+    /// name, its level in words, the share of the whole class (blanks included) that got it or
+    /// ticked the option, partly right, blank, and the row's role in words.
+    pub questions_extra: [&'static str; 7],
+    /// Level 0 (none) to 5, in words.
+    pub levels: [&'static str; 6],
+    pub right_role: &'static str,
+    pub wrong_role: &'static str,
     pub yes: &'static str,
     pub right_row: &'static str,
     pub distractor_row: &'static str,
@@ -36,11 +48,15 @@ pub struct Labels {
     pub neutralized: &'static str,
     /// The teacher replaced the key; the right rows show the new one.
     pub rekeyed: &'static str,
+    /// Followed by the options accepted as well as the key.
+    pub accepted: &'static str,
     pub too_hard: &'static str,
     pub too_easy: &'static str,
     /// Followed by the count.
     pub dead_distractors: Plural,
     pub shared_confusion: &'static str,
+    /// A right option many left unticked: see `Finding::Forgotten`.
+    pub forgotten: &'static str,
     pub never_chosen: &'static str,
     pub other_paper: &'static str,
     pub same_name: &'static str,
@@ -96,13 +112,34 @@ pub const EN: Labels = Labels {
         "Alert",
         "Text",
     ],
+    notes_extra: ["Partly correct", "Duration (min:s)", "Questions graded"],
+    questions_extra: [
+        "No.",
+        "Theme name",
+        "Level in words",
+        "% of the class",
+        "Partly correct %",
+        "Blank %",
+        "Role",
+    ],
+    levels: [
+        "",
+        "1 Remember",
+        "2 Understand",
+        "3 Apply",
+        "4 Analyse",
+        "5 Evaluate",
+    ],
+    right_role: "right answer",
+    wrong_role: "wrong answer",
     yes: "YES",
     right_row: "  RIGHT",
     distractor_row: "  distractor",
     reported: "REPORTED AS UNCLEAR by",
-    key_doubt: "KEY TO CHECK: the strongest students avoid it",
+    key_doubt: "KEY TO CHECK: the best quarter of the class avoids it",
     neutralized: "NEUTRALIZED: out of the marks",
     rekeyed: "KEY CORRECTED: marked with the right rows below",
+    accepted: "ALSO ACCEPTED:",
     too_hard: "missed by almost everyone",
     too_easy: "succeeded by everyone",
     dead_distractors: Plural {
@@ -110,6 +147,7 @@ pub const EN: Labels = Labels {
         many: "dead distractors:",
     },
     shared_confusion: "SHARED CONFUSION",
+    forgotten: "OFTEN FORGOTTEN",
     never_chosen: "never chosen",
     other_paper: "another paper",
     same_name: "same name",
@@ -168,13 +206,34 @@ pub const FR: Labels = Labels {
         "Alerte",
         "Texte",
     ],
+    notes_extra: ["En partie justes", "Durée (min:s)", "Questions notées"],
+    questions_extra: [
+        "N°",
+        "Nom du thème",
+        "Niveau en mots",
+        "% de la classe",
+        "En partie justes %",
+        "Sans réponse %",
+        "Rôle",
+    ],
+    levels: [
+        "",
+        "1 Se souvenir",
+        "2 Comprendre",
+        "3 Appliquer",
+        "4 Analyser",
+        "5 Évaluer",
+    ],
+    right_role: "bonne réponse",
+    wrong_role: "mauvaise réponse",
     yes: "OUI",
     right_row: "  BONNE",
     distractor_row: "  distracteur",
     reported: "SIGNALÉE COMME DOUTEUSE par",
-    key_doubt: "CORRIGÉ À VÉRIFIER : les meilleurs l'évitent",
+    key_doubt: "CORRIGÉ À VÉRIFIER : le quart de la classe qui a le mieux réussi l'évite",
     neutralized: "NEUTRALISÉE : hors barème",
     rekeyed: "CORRIGÉ RECTIFIÉ : noté selon les lignes BONNE ci-dessous",
+    accepted: "ACCEPTÉE AUSSI :",
     too_hard: "ratée par presque tout le monde",
     too_easy: "réussie par tout le monde",
     dead_distractors: Plural {
@@ -182,6 +241,7 @@ pub const FR: Labels = Labels {
         many: "distracteurs morts :",
     },
     shared_confusion: "IDÉE FAUSSE PARTAGÉE",
+    forgotten: "SOUVENT OUBLIÉE",
     never_chosen: "jamais choisi",
     other_paper: "autre sujet",
     same_name: "doublon de nom",
@@ -237,7 +297,7 @@ fn start() -> String {
 }
 
 fn short(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = crate::text::readable(text);
     if flat.chars().count() > TEXT_CHARS {
         let cut: String = flat.chars().take(TEXT_CHARS).collect();
         format!("{cut}…")
@@ -282,10 +342,17 @@ fn anomalies_of(report: &Report, name: &str, labels: &Labels) -> String {
     words.join(", ")
 }
 
+/// A duration as `minutes:seconds`, exact.
+fn clock(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 /// One row per student, in name order, then one column per theme.
 pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
     let mut out = start();
+    let graded = report.graded_questions().to_string();
     let mut header: Vec<String> = labels.notes_header.iter().map(|h| h.to_string()).collect();
+    header.extend(labels.notes_extra.iter().map(|h| h.to_string()));
     header.extend(paper.themes.iter().map(|t| format!("{} %", t.title)));
     line(&mut out, &header);
     for s in &report.students {
@@ -299,6 +366,9 @@ pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
             (s.grade.overtime_seconds / 60).to_string(),
             s.focus_losses.to_string(),
             anomalies_of(report, &s.name, labels),
+            s.grade.partial.to_string(),
+            clock(s.elapsed_seconds),
+            graded.clone(),
         ];
         for theme in &paper.themes {
             let rate = s
@@ -363,18 +433,23 @@ fn level_number(level: Level) -> u32 {
 /// One row per question, then one sub-row per option.
 pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
     let mut out = start();
-    let header: Vec<String> = labels
+    let mut header: Vec<String> = labels
         .questions_header
         .iter()
         .map(|h| h.to_string())
         .collect();
+    header.extend(labels.questions_extra.iter().map(|h| h.to_string()));
+    let percent = |value: f64| number(value * 100.0, labels);
     line(&mut out, &header);
     let optional = |value: Option<f64>| {
         value
             .map(|v| format!("{v:.2}").replace('.', &labels.decimal.to_string()))
             .unwrap_or_default()
     };
-    for (q, stats) in paper.questions.iter().zip(&report.questions) {
+    for (n, (q, stats)) in paper.questions.iter().zip(&report.questions).enumerate() {
+        let theme_name = paper
+            .theme(&q.theme_id)
+            .map_or_else(|| q.theme_id.clone(), |t| t.title.clone());
         let dead = stats
             .options
             .iter()
@@ -386,10 +461,17 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
             .any(|f| matches!(f, Finding::KeyDoubt { question, .. } if *question == q.id));
         let alert = if let Some(decision) = report.decision(&q.id) {
             match decision {
-                Decision::Neutralize => labels.neutralized,
-                Decision::Rekey(_) => labels.rekeyed,
+                Decision::Neutralize => labels.neutralized.to_string(),
+                Decision::Rekey(_) => labels.rekeyed.to_string(),
+                Decision::AcceptAlso(options) => {
+                    let texts: Vec<String> = options
+                        .iter()
+                        .filter_map(|id| q.option(id))
+                        .map(|o| short(&o.text))
+                        .collect();
+                    format!("{} {}", labels.accepted, texts.join(" | "))
+                }
             }
-            .to_string()
         } else if doubtful {
             labels.key_doubt.to_string()
         } else if stats.asked > 0 && stats.facility <= TOO_HARD {
@@ -421,10 +503,23 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                 optional(stats.point_biserial),
                 alert,
                 short(&q.statement_text()),
+                (n + 1).to_string(),
+                theme_name.clone(),
+                labels.levels[level_number(q.level) as usize].to_string(),
+                percent(stats.facility),
+                percent(stats.partial_rate()),
+                percent(stats.blank_rate()),
+                String::new(),
             ],
         );
         for (option, o) in q.options.iter().zip(&stats.options) {
-            let alert = if o.is_correct {
+            let alert = if report
+                .findings
+                .iter()
+                .any(|f| matches!(f, Finding::Forgotten { option, .. } if *option == o.id))
+            {
+                labels.forgotten.to_string()
+            } else if o.is_correct {
                 String::new()
             } else if report
                 .findings
@@ -456,6 +551,18 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                     String::new(),
                     alert,
                     short(&option.text),
+                    (n + 1).to_string(),
+                    String::new(),
+                    String::new(),
+                    percent(o.class_rate),
+                    String::new(),
+                    String::new(),
+                    if o.is_correct {
+                        labels.right_role
+                    } else {
+                        labels.wrong_role
+                    }
+                    .to_string(),
                 ],
             );
         }
