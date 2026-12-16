@@ -322,3 +322,110 @@ button.link:not(:disabled):hover { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Walkthrough fixes (student side): additions only, the variables above stay as they are. */
+/* "1 box ticked out of 2": amber while it differs from the announced count, with its words. */
+.answer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: .6rem; }
+.tick-count { font-size: .9em; color: var(--muted); }
+.tick-count.gap { color: var(--warn); background: var(--warn-bg); padding: .1em .5em; border-radius: 6px; font-weight: 600; }
+.segment.gap::before { background: linear-gradient(to right, var(--accent) 50%, transparent 50%); border-color: var(--accent); border-style: dashed; }
+.segment.current.gap::before { border-style: solid; }
+.report-box { display: flex; flex-direction: column; gap: .1rem; }
+.report-box .report-hint { margin: 0 0 0 1.5rem; font-size: .82em; }
+.report .glyph { color: var(--warn); }
+/* Time running out: the last minute and the overtime in the error colour, with a word and an icon. */
+.notice.urgent { background: var(--warn-bg); color: var(--ko); border: 2px solid var(--ko); font-weight: 600; }
+.notice.urgent p { margin: 0; }
+.notice .glyph { vertical-align: -.2em; }
+.time-up { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.live .notice { margin: .4rem 0; }
+.extension-chip { font-size: .85em; padding: .1em .6em; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.status-bar { flex-wrap: wrap; }
+/* Shortcuts off: the button says so with its colour as well as its pressed state. */
+.prefs .shortcuts[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.prefs .shortcuts[aria-pressed="false"] { color: var(--muted); border-style: dashed; }
+/* "Hand in" keeps its word on the narrowest phones: an icon alone read as "send a message". */
+@media (max-width: 400px) {
+  .exam-nav .end[data-icon] > .label { display: block; }
+}
+.exam-nav .jump .glyphs { display: inline-flex; gap: 0; }
+.exam-nav .jump .glyphs .glyph + .glyph { margin-left: -.15em; width: 1em; }
+/* The hand-in question: each list of questions as small buttons. */
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+button.link.chip { border: 1px solid var(--border); border-radius: 999px; padding: .1rem .6rem; }
+.confirm-final { font-weight: 600; }
+/* Resuming a copy: one button per student; a close name asks first. */
+.resume-names, .choice-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.similar-copy { margin: .5rem 0 1rem; }
+.similar-copy p { margin: .25rem 0; }
+.resume .resume-name { font-weight: 600; }
+/* After handing in: numbered steps, a word after each save, erasing apart and in red. */
+.steps { padding-left: 1.4em; margin: .75rem 0; }
+.steps .step { margin: .5rem 0; }
+.steps .step p { margin: .2rem 0; }
+.steps .step.done::marker { color: var(--ok); font-weight: 700; }
+.step-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: .4rem 0; }
+.saved-message { margin: .4rem 0; }
+.saved-message .glyph { color: var(--ok); }
+.end-code { margin: 1rem 0; }
+.erase { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+button.danger { color: var(--ko); border-color: var(--ko); }
+:is(button.danger):not(:disabled):hover { background-color: var(--warn-bg); }
+.notice.danger { background: var(--warn-bg); color: var(--text); border: 1px solid var(--ko); }
+.notice.danger p { margin: 0 0 .25rem; }
+.lang-forced, .previous-attempt { margin: 1rem 0 0; }
+/* The correction: each option once, the student's box, a marker and its words. */
+.points { margin: .1rem 0; font-size: 1.05em; }
+.points.ok { color: var(--ok); } .points.ko { color: var(--ko); } .points.part { color: var(--part); } .points.blank { color: var(--muted); }
+.boxes { margin: .1rem 0 .3rem; }
+.review-options li { display: grid; grid-template-columns: auto auto 1fr; align-items: start; gap: .2rem .55rem; }
+.review-options .box { display: inline-block; width: .95rem; height: .95rem; margin-top: .35em; border: 2px solid var(--field-border); box-sizing: border-box; }
+.review-options .box.round { border-radius: 50%; }
+.review-options .box.square { border-radius: 3px; }
+.review-options .box.ticked { background: radial-gradient(circle, var(--text) 45%, transparent 50%); border-color: var(--text); }
+.review-options .box.square.ticked { background: var(--text); box-shadow: inset 0 0 0 2px var(--surface); }
+.verdict-mark { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; box-sizing: border-box; flex: none; }
+.verdict-mark .glyph { width: .95rem; height: .95rem; stroke-width: 3; }
+.verdict-mark.hit { background: var(--ok); color: var(--surface); }
+.verdict-mark.missed { border: 2px dashed var(--ok); color: var(--ok); }
+.verdict-mark.wrong { background: var(--ko); color: var(--surface); }
+.verdict-mark.other { visibility: hidden; }
+.review-options .option-main { min-width: 0; }
+.review-options .verdict-hit .tag, .review-options .verdict-missed .tag { color: var(--ok); font-weight: 600; }
+.review-options .verdict-wrong .tag { color: var(--ko); font-weight: 600; }
+.review-options .verdict-other { color: var(--muted); }
+.review-options .explanation { margin: .2rem 0 0; color: var(--text); font-size: .95em; }
+.review-options .explanation p { margin: .2em 0; }
+.review-options details.explanation summary { cursor: pointer; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; margin: 0 0 .75rem; }
+.legend-item { display: inline-flex; align-items: center; gap: .35rem; }
+.legend .verdict-mark { width: 1.1rem; height: 1.1rem; }
+.legend .verdict-mark .glyph { width: .8rem; height: .8rem; }
+.rule-title { display: flex; align-items: center; gap: .35rem; margin: 0 0 .2rem; }
+.course { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
+.segment-understood { position: absolute; left: 50%; top: -.7rem; transform: translateX(-50%); color: var(--ok); pointer-events: none; }
+.segment-understood .glyph { width: .8rem; height: .8rem; stroke-width: 3; }
+.understood-count { margin: .25rem 0; }
+.ok-note { color: var(--ok); font-weight: 600; }
+.result-buttons, .sheet-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.result-actions p:empty { display: none; }
+.score .actions { margin-top: .75rem; }
+/* Formulas in answers read at the size of the text around them: a fraction never shrinks. */
+.option-text math, .review-options math, .sheet math { math-style: normal; font-size: 1.1em; }
+/* The revision sheet, on screen and on paper. */
+.sheet table { border-collapse: collapse; margin: .5rem 0; }
+.sheet td, .sheet th { border: 1px solid var(--border); padding: .2rem .6rem; text-align: left; }
+.sheet .sheet-kind { color: var(--muted); margin: 0; }
+.sheet .sheet-question { border-top: 1px solid var(--border); padding-top: .5rem; margin-top: .75rem; }
+.sheet .sheet-options { list-style: none; padding: 0; }
+.sheet .sheet-options li { margin: .3rem 0; }
+.sheet .sign { display: inline-block; width: 1.2em; font-weight: 700; }
+.sheet .hit .sign, .sheet .missed .sign { color: var(--ok); }
+.sheet .wrong .sign { color: var(--ko); }
+.sheet .why { color: var(--muted); margin-left: 1.2em; }
+.sheet .sheet-rule { background: var(--accent-soft); border-radius: 8px; padding: .3rem .6rem; }
+@media print {
+  .top, .skip-link, .sheet-actions, .editor-link, .saved-message { display: none !important; }
+  .sheet.card { border: none; padding: 0; margin: 0; }
+  .sheet .sheet-question { break-inside: avoid; }
+}

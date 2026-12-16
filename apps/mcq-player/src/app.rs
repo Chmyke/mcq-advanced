@@ -850,7 +850,12 @@ pub fn App() -> Element {
                 let s = s.clone();
                 EventHandler::new(move |action: ReviewAction| match action {
                     ReviewAction::PrintSheet => {
-                        let _ = document::eval("window.print();");
+                        // Printed in the light theme whatever the screen's: paper is white.
+                        let _ = document::eval(
+                            "const a = document.querySelector('.app'); const was = a.dataset.theme; \
+                             a.dataset.theme = 'light'; \
+                             setTimeout(() => { window.print(); a.dataset.theme = was; }, 0);",
+                        );
                     }
                     ReviewAction::DownloadSheet => {
                         let texts = lang().texts();
