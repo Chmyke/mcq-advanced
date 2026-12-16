@@ -17,7 +17,7 @@ use mcq_studio::correct::{
     ReportAction, Sort, ViewState, mark_rows, question_rows, question_view, report_view,
     sheet_view, sort_marks, sort_questions,
 };
-use mcq_studio::correction::{Correction, KeptPaper, Package, Refusal};
+use mcq_studio::correction::{Correction, Effect, KeptPaper, Package, Refusal};
 use mcq_studio::texts::{EN, FR, Lang};
 
 const SAMPLE: &str = include_str!("../../../crates/mcq-format/tests/fixtures/sample.qcm.md");
@@ -179,9 +179,9 @@ fn render(view: fn() -> Element) -> String {
 }
 
 /// The report of a class as the Correct space shows it, in name and paper order.
-fn report_html(report: &Report, paper: &Paper, before: &[(String, f64)], lang: Lang) -> String {
+fn report_html(report: &Report, paper: &Paper, before: &[Effect], lang: Lang) -> String {
     let mut dom = VirtualDom::new_with_props(
-        |(report, paper, before, lang): (Report, Paper, Vec<(String, f64)>, Lang)| {
+        |(report, paper, before, lang): (Report, Paper, Vec<Effect>, Lang)| {
             let view = ViewState {
                 before,
                 ..ViewState::default()
@@ -203,9 +203,9 @@ fn report_html(report: &Report, paper: &Paper, before: &[(String, f64)], lang: L
 }
 
 /// The page of one question, in French.
-fn question_html(report: &Report, paper: &Paper, id: &str, before: &[(String, f64)]) -> String {
+fn question_html(report: &Report, paper: &Paper, id: &str, before: &[Effect]) -> String {
     let mut dom = VirtualDom::new_with_props(
-        |(report, paper, id, before): (Report, Paper, String, Vec<(String, f64)>)| {
+        |(report, paper, id, before): (Report, Paper, String, Vec<Effect>)| {
             question_view(
                 &report,
                 &paper,
@@ -353,12 +353,8 @@ fn corrected() -> (Paper, Correction) {
     (paper, correction)
 }
 
-fn before(correction: &Correction) -> Vec<(String, f64)> {
-    correction
-        .adjustments
-        .iter()
-        .filter_map(|a| Some((a.question.clone(), correction.mean_without(&a.question)?)))
-        .collect()
+fn before(correction: &Correction) -> Vec<Effect> {
+    correction.effects()
 }
 
 #[test]
@@ -401,6 +397,11 @@ fn a_doubtful_key_is_settled_from_its_page_and_undone_in_one_click() {
     assert!(
         html.contains(&format!(" · moyenne {was} → ")),
         "the effect on the mean: {html}"
+    );
+    // V2-02: the marks that moved are named, not only the mean.
+    assert!(
+        html.contains(" note change\u{a0}: ") || html.contains(" notes changent\u{a0}: "),
+        "the marks that changed: {html}"
     );
 
     // A second decision on the same question replaces the first.
@@ -475,8 +476,10 @@ fn tables_sort_by_any_column_both_ways() {
     assert_eq!(questions.len(), paper.questions.len());
     assert!(questions.iter().all(|q| !q.statement.contains('$')));
     sort_questions(&mut questions, Sort::default().toggle(2));
-    assert!(questions.windows(2).all(|w| w[0].success <= w[1].success));
-    sort_questions(&mut questions, Sort::default().toggle(6).toggle(6));
+    assert!(questions.windows(2).all(|w| w[0].shares[0] <= w[1].shares[0]));
+    // V1-08: right, partly right, wrong and blank make the whole class on every line.
+    assert!(questions.iter().all(|q| q.shares.iter().sum::<u32>() == 100));
+    sort_questions(&mut questions, Sort::default().toggle(7).toggle(7));
     let ds: Vec<f64> = questions.iter().filter_map(|q| q.discrimination).collect();
     assert!(ds.windows(2).all(|w| w[0] >= w[1]));
     sort_questions(&mut questions, Sort::default());

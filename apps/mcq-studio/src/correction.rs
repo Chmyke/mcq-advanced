@@ -15,6 +15,14 @@ use mcq_crypto::{Error, Identity, KeyUnlock};
 use mcq_model::Paper;
 use mcq_player::b64;
 
+/// What a decision on a question changed: the class mean before it, and the marks it moved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect {
+    pub question: String,
+    pub mean: f64,
+    pub changes: Vec<mcq_analysis::MarkChange>,
+}
+
 /// A published package with its answer key, opened by its teacher.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Package {
@@ -281,6 +289,11 @@ impl Correction {
     /// The class mean as it was before the decision on `question`, every other decision kept:
     /// what the decision changed.
     pub fn mean_without(&self, question: &str) -> Option<f64> {
+        self.report_without(question)?.mean_mark
+    }
+
+    /// The report as it was before the decision on `question`, every other decision kept.
+    pub fn report_without(&self, question: &str) -> Option<Report> {
         let package = self.package.as_ref()?;
         let others: Vec<Adjustment> = self
             .adjustments
@@ -288,7 +301,30 @@ impl Correction {
             .filter(|a| a.question != question)
             .cloned()
             .collect();
-        analyse_with(&package.key, package.paper_id, &self.copies, &others).mean_mark
+        Some(analyse_with(
+            &package.key,
+            package.paper_id,
+            &self.copies,
+            &others,
+        ))
+    }
+
+    /// What each decision in force changed: the class mean before it, and the marks it moved.
+    pub fn effects(&self) -> Vec<Effect> {
+        let Some(now) = self.report() else {
+            return Vec::new();
+        };
+        self.adjustments
+            .iter()
+            .filter_map(|a| {
+                let was = self.report_without(&a.question)?;
+                Some(Effect {
+                    question: a.question.clone(),
+                    mean: was.mean_mark?,
+                    changes: mcq_analysis::mark_changes(&was, &now),
+                })
+            })
+            .collect()
     }
 
     /// The revision sheet of the student whose copy has this id.
@@ -299,12 +335,14 @@ impl Correction {
         Some(revision_sheet(&package.key, report, student, copy))
     }
 
-    /// Every student's revision sheet, in the order of the marks.
+    /// The revision sheets to print for the class, in the order of the marks: a copy with
+    /// nothing to review needs no page.
     pub fn sheets(&self, report: &Report) -> Vec<RevisionSheet> {
         report
             .students
             .iter()
             .filter_map(|s| self.sheet(report, &s.copy_id))
+            .filter(|sheet| !sheet.mistakes.is_empty())
             .collect()
     }
 

@@ -1,11 +1,13 @@
-//! The three spreadsheets of a class, as the earlier tool wrote them: `notes.csv`, `themes.csv`
-//! and `questions.csv`. UTF-8 with a byte order mark, `;` between fields, `\n` between lines,
-//! numbers with one decimal, so spreadsheet software opens them as they are.
+//! The three spreadsheets of a class, as the earlier tool wrote them: the marks (`notes.csv` in
+//! French, `marks.csv` in English), `themes.csv` and `questions.csv`. UTF-8 with a byte order
+//! mark, `\n` between lines, fields and decimals as the language's spreadsheets expect them:
+//! `;` and `0,5` in French, `,` and `0.5` in English, so they open in columns as they are.
 //!
 //! The earlier tool's columns keep their place and meaning, so what read its files still reads
-//! these; the columns the screen adds (partly right, exact duration, theme names, shares of the
-//! whole class) come after them. Statements and options are written as readable text, a formula
-//! as by hand: a cell cannot draw `$\frac{5}{6}$`, and `5/6` reads at once.
+//! these; the columns the screen adds (partly right, theme names, shares of the whole class) come
+//! after them. Durations are in minutes to a tenth, never rounded down to 0. Statements and
+//! options are written whole, as readable text, a formula as by hand: a cell cannot draw
+//! `$\frac{5}{6}$`, and `5/6` reads at once.
 
 use mcq_model::{Level, Paper, TimeExtension};
 
@@ -21,14 +23,18 @@ pub struct Plural {
 pub struct Labels {
     /// `,` in French, `.` in English.
     pub decimal: char,
+    /// Between fields: `;` in French, `,` in English.
+    pub separator: char,
+    /// The files' names: marks, themes, questions.
+    pub files: [&'static str; 3],
     /// French takes the singular for 0 and 1, English for 1 only.
     pub zero_is_singular: bool,
     pub notes_header: [&'static str; 9],
     pub themes_header: [&'static str; 10],
     pub questions_header: [&'static str; 11],
-    /// After the earlier tool's columns of `notes.csv`, before the themes: partly right answers,
-    /// the exact duration (minutes and seconds), the questions that count in the mark.
-    pub notes_extra: [&'static str; 3],
+    /// After the earlier tool's columns of the marks, before the themes: partly right answers,
+    /// the questions that count in the mark.
+    pub notes_extra: [&'static str; 2],
     /// After the earlier tool's columns of `questions.csv`: the question's number, its theme by
     /// name, its level in words, the share of the whole class (blanks included) that got it or
     /// ticked the option, partly right, blank, and the row's role in words.
@@ -75,6 +81,8 @@ pub struct Labels {
 
 pub const EN: Labels = Labels {
     decimal: '.',
+    separator: ',',
+    files: ["marks.csv", "themes.csv", "questions.csv"],
     zero_is_singular: false,
     notes_header: [
         "Name",
@@ -112,7 +120,7 @@ pub const EN: Labels = Labels {
         "Alert",
         "Text",
     ],
-    notes_extra: ["Partly correct", "Duration (min:s)", "Questions graded"],
+    notes_extra: ["Partly correct", "Questions graded"],
     questions_extra: [
         "No.",
         "Theme name",
@@ -169,6 +177,8 @@ pub const EN: Labels = Labels {
 
 pub const FR: Labels = Labels {
     decimal: ',',
+    separator: ';',
+    files: ["notes.csv", "themes.csv", "questions.csv"],
     zero_is_singular: true,
     notes_header: [
         "Nom",
@@ -206,7 +216,7 @@ pub const FR: Labels = Labels {
         "Alerte",
         "Texte",
     ],
-    notes_extra: ["En partie justes", "Durée (min:s)", "Questions notées"],
+    notes_extra: ["En partie justes", "Questions notées"],
     questions_extra: [
         "N°",
         "Nom du thème",
@@ -261,12 +271,9 @@ pub const FR: Labels = Labels {
     untimed: "temps majoré sans limite",
 };
 
-/// Text longer than this is cut, with an ellipsis.
-pub const TEXT_CHARS: usize = 90;
-
 /// A field, quoted when it holds a separator, a quote or a line break.
-fn field(text: &str) -> String {
-    if text.contains([';', '"', '\n', '\r']) {
+fn field(text: &str, separator: char) -> String {
+    if text.contains([separator, '"', '\n', '\r']) {
         format!("\"{}\"", text.replace('"', "\"\""))
     } else {
         text.to_string()
@@ -286,9 +293,9 @@ fn number(value: f64, labels: &Labels) -> String {
     format!("{value:.1}").replace('.', &labels.decimal.to_string())
 }
 
-fn line(out: &mut String, fields: &[String]) {
-    let row: Vec<String> = fields.iter().map(|f| field(f)).collect();
-    out.push_str(&row.join(";"));
+fn line(out: &mut String, fields: &[String], labels: &Labels) {
+    let row: Vec<String> = fields.iter().map(|f| field(f, labels.separator)).collect();
+    out.push_str(&row.join(&labels.separator.to_string()));
     out.push('\n');
 }
 
@@ -296,14 +303,9 @@ fn start() -> String {
     "\u{feff}".to_string()
 }
 
-fn short(text: &str) -> String {
-    let flat = crate::text::readable(text);
-    if flat.chars().count() > TEXT_CHARS {
-        let cut: String = flat.chars().take(TEXT_CHARS).collect();
-        format!("{cut}…")
-    } else {
-        flat
-    }
+/// The text whole, as read: no Markdown marks, formulas as by hand, on one line.
+fn readable(text: &str) -> String {
+    crate::text::readable(text)
 }
 
 /// What the notes sheet says about one student's copy.
@@ -342,9 +344,9 @@ fn anomalies_of(report: &Report, name: &str, labels: &Labels) -> String {
     words.join(", ")
 }
 
-/// A duration as `minutes:seconds`, exact.
-fn clock(seconds: u32) -> String {
-    format!("{}:{:02}", seconds / 60, seconds % 60)
+/// A duration in minutes, to a tenth: 49 s reads 0.8, never 0.
+fn minutes(seconds: u32, labels: &Labels) -> String {
+    number(f64::from(seconds) / 60.0, labels)
 }
 
 /// One row per student, in name order, then one column per theme.
@@ -354,7 +356,7 @@ pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
     let mut header: Vec<String> = labels.notes_header.iter().map(|h| h.to_string()).collect();
     header.extend(labels.notes_extra.iter().map(|h| h.to_string()));
     header.extend(paper.themes.iter().map(|t| format!("{} %", t.title)));
-    line(&mut out, &header);
+    line(&mut out, &header, labels);
     for s in &report.students {
         let mut row = vec![
             s.name.clone(),
@@ -362,12 +364,11 @@ pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
             s.grade.correct.to_string(),
             s.grade.wrong.to_string(),
             s.grade.unanswered.to_string(),
-            (s.elapsed_seconds / 60).to_string(),
-            (s.grade.overtime_seconds / 60).to_string(),
+            minutes(s.elapsed_seconds, labels),
+            minutes(s.grade.overtime_seconds, labels),
             s.focus_losses.to_string(),
             anomalies_of(report, &s.name, labels),
             s.grade.partial.to_string(),
-            clock(s.elapsed_seconds),
             graded.clone(),
         ];
         for theme in &paper.themes {
@@ -380,7 +381,7 @@ pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
                 .unwrap_or_default();
             row.push(rate);
         }
-        line(&mut out, &row);
+        line(&mut out, &row, labels);
     }
     out
 }
@@ -388,7 +389,7 @@ pub fn notes(paper: &Paper, report: &Report, labels: &Labels) -> String {
 pub fn themes(report: &Report, labels: &Labels) -> String {
     let mut out = start();
     let header: Vec<String> = labels.themes_header.iter().map(|h| h.to_string()).collect();
-    line(&mut out, &header);
+    line(&mut out, &header, labels);
     for t in &report.themes {
         let n = t.assessed();
         let not_acquired = if n == 0 {
@@ -414,6 +415,7 @@ pub fn themes(report: &Report, labels: &Labels) -> String {
                 },
                 t.course_ref.clone(),
             ],
+            labels,
         );
     }
     out
@@ -440,7 +442,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
         .collect();
     header.extend(labels.questions_extra.iter().map(|h| h.to_string()));
     let percent = |value: f64| number(value * 100.0, labels);
-    line(&mut out, &header);
+    line(&mut out, &header, labels);
     let optional = |value: Option<f64>| {
         value
             .map(|v| format!("{v:.2}").replace('.', &labels.decimal.to_string()))
@@ -467,7 +469,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                     let texts: Vec<String> = options
                         .iter()
                         .filter_map(|id| q.option(id))
-                        .map(|o| short(&o.text))
+                        .map(|o| readable(&o.text))
                         .collect();
                     format!("{} {}", labels.accepted, texts.join(" | "))
                 }
@@ -502,7 +504,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                 optional(stats.discrimination),
                 optional(stats.point_biserial),
                 alert,
-                short(&q.statement_text()),
+                readable(&q.statement_text()),
                 (n + 1).to_string(),
                 theme_name.clone(),
                 labels.levels[level_number(q.level) as usize].to_string(),
@@ -511,6 +513,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                 percent(stats.blank_rate()),
                 String::new(),
             ],
+            labels,
         );
         for (option, o) in q.options.iter().zip(&stats.options) {
             let alert = if report
@@ -550,7 +553,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                     String::new(),
                     String::new(),
                     alert,
-                    short(&option.text),
+                    readable(&option.text),
                     (n + 1).to_string(),
                     String::new(),
                     String::new(),
@@ -564,6 +567,7 @@ pub fn questions(paper: &Paper, report: &Report, labels: &Labels) -> String {
                     }
                     .to_string(),
                 ],
+                labels,
             );
         }
     }
@@ -576,10 +580,12 @@ mod tests {
 
     #[test]
     fn fields_are_quoted_only_when_needed() {
-        assert_eq!(field("plain"), "plain");
-        assert_eq!(field("a;b"), "\"a;b\"");
-        assert_eq!(field("say \"hi\""), "\"say \"\"hi\"\"\"");
-        assert_eq!(field("two\nlines"), "\"two\nlines\"");
+        assert_eq!(field("plain", ';'), "plain");
+        assert_eq!(field("a;b", ';'), "\"a;b\"");
+        assert_eq!(field("a,b", ';'), "a,b");
+        assert_eq!(field("a,b", ','), "\"a,b\"");
+        assert_eq!(field("say \"hi\"", ';'), "\"say \"\"hi\"\"\"");
+        assert_eq!(field("two\nlines", ';'), "\"two\nlines\"");
     }
 
     #[test]
@@ -601,11 +607,15 @@ mod tests {
     }
 
     #[test]
-    fn long_text_is_cut() {
+    fn long_text_stays_whole() {
         let text = "word ".repeat(40);
-        let cut = short(&text);
-        assert_eq!(cut.chars().count(), TEXT_CHARS + 1);
-        assert!(cut.ends_with('…'));
-        assert_eq!(short("a\n  b"), "a b");
+        assert_eq!(readable(&text), text.trim_end());
+        assert_eq!(readable("a\n  b"), "a b");
+    }
+
+    #[test]
+    fn durations_read_in_tenths_of_minutes() {
+        assert_eq!(minutes(49, &EN), "0.8");
+        assert_eq!(minutes(600, &FR), "10,0");
     }
 }

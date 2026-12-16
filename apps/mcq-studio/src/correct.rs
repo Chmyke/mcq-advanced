@@ -8,7 +8,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use mcq_analysis::sheet::RevisionSheet;
 use mcq_analysis::text::readable;
-use mcq_analysis::timeline::{Change, Event, Timeline};
+use mcq_analysis::timeline::{Change, Event, Step, Timeline};
 use mcq_analysis::{
     Adjustment, Anomaly, Decision, Finding, MIN_THEME_QUESTIONS, RETEACH_RATE, RETEACH_SHARE,
     Report, TRAP_RATE, csv, decision,
@@ -21,7 +21,7 @@ use mcq_player::icon::{Glyph, Icon, IconButton, IconMenu};
 use mcq_player::texts::Lang as PaperLang;
 use mcq_player::{b64, markdown, render};
 
-use crate::correction::{Correction, KeptPaper, Refusal};
+use crate::correction::{Correction, Effect, KeptPaper, Refusal};
 use crate::identity::IdentityCard;
 use crate::platform;
 use crate::preview;
@@ -225,8 +225,8 @@ impl Sort {
 pub struct ViewState {
     pub marks: Sort,
     pub questions: Sort,
-    /// The class mean without each decision, by question: the "before" of its effect.
-    pub before: Vec<(String, f64)>,
+    /// What each decision changed: the class mean before it, and the marks it moved.
+    pub before: Vec<Effect>,
 }
 
 /// One student's line in the marks table.
@@ -240,8 +240,17 @@ pub struct MarkRow {
     pub wrong: u32,
     pub blank: u32,
     pub seconds: u32,
+    /// The student's own limit, extra time included; 0 without one.
+    pub limit: u32,
+    /// Extra time declared: an arrangement to know of, not a fault.
+    pub extension: TimeExtension,
     /// Listed among the copies to look at closely.
     pub flagged: bool,
+}
+
+/// Extra time declared is information about a copy, not something wrong with it.
+pub fn is_concern(anomaly: &Anomaly) -> bool {
+    !matches!(anomaly, Anomaly::ExtraTime { .. })
 }
 
 fn names_in(anomaly: &Anomaly) -> Vec<&str> {
@@ -260,7 +269,12 @@ fn names_in(anomaly: &Anomaly) -> Vec<&str> {
 
 /// The marks table, in name order.
 pub fn mark_rows(report: &Report) -> Vec<MarkRow> {
-    let flagged: Vec<&str> = report.anomalies.iter().flat_map(names_in).collect();
+    let flagged: Vec<&str> = report
+        .anomalies
+        .iter()
+        .filter(|a| is_concern(a))
+        .flat_map(names_in)
+        .collect();
     report
         .students
         .iter()
@@ -273,6 +287,8 @@ pub fn mark_rows(report: &Report) -> Vec<MarkRow> {
             wrong: s.grade.wrong,
             blank: s.grade.unanswered,
             seconds: s.elapsed_seconds,
+            limit: s.grade.time_limit_seconds,
+            extension: s.extension,
             flagged: flagged.contains(&s.name.as_str()),
         })
         .collect()
@@ -307,9 +323,9 @@ pub struct QuestionRow {
     pub number: usize,
     pub id: String,
     pub statement: String,
-    pub success: f64,
-    pub partial: f64,
-    pub blank: f64,
+    /// Right, partly right, wrong and blank, in whole percents adding up to 100: the figures
+    /// of the question's page.
+    pub shares: [u32; 4],
     /// The wrong option ticked most, with its share.
     pub top_wrong: Option<(String, f64)>,
     pub discrimination: Option<f64>,
@@ -328,9 +344,7 @@ pub fn question_rows(report: &Report, paper: &Paper) -> Vec<QuestionRow> {
             number: k + 1,
             id: q.id.clone(),
             statement: statement_start(paper, &q.id, 70),
-            success: q.facility,
-            partial: q.partial_rate(),
-            blank: q.blank_rate(),
+            shares: q.outcome_percents(),
             top_wrong: q.top_wrong().map(|o| (o.id.clone(), o.class_rate)),
             discrimination: q.discrimination,
             reported: q.reported,
@@ -339,30 +353,28 @@ pub fn question_rows(report: &Report, paper: &Paper) -> Vec<QuestionRow> {
         .collect()
 }
 
-/// Sorts the questions by a column (number, statement, success, partly, blank, wrong answer
+/// Sorts the questions by a column (number, statement, right, partly, wrong, blank, wrong answer
 /// chosen most, D, reports); a D not computed goes last; equal values stay in paper order.
 pub fn sort_questions(rows: &mut [QuestionRow], sort: Sort) {
     rows.sort_by(|a, b| {
         let order = match sort.column {
             1 => a.statement.to_lowercase().cmp(&b.statement.to_lowercase()),
-            2 => a.success.total_cmp(&b.success),
-            3 => a.partial.total_cmp(&b.partial),
-            4 => a.blank.total_cmp(&b.blank),
-            5 => {
+            k @ 2..=5 => a.shares[k - 2].cmp(&b.shares[k - 2]),
+            6 => {
                 let share = |r: &QuestionRow| r.top_wrong.as_ref().map_or(0.0, |(_, s)| *s);
                 share(a).total_cmp(&share(b))
             }
-            6 => match (a.discrimination, b.discrimination) {
+            7 => match (a.discrimination, b.discrimination) {
                 (Some(x), Some(y)) => x.total_cmp(&y),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,
             },
-            7 => a.reported.cmp(&b.reported),
+            8 => a.reported.cmp(&b.reported),
             _ => a.number.cmp(&b.number),
         };
         let missing_d =
-            sort.column == 6 && (a.discrimination.is_none() || b.discrimination.is_none());
+            sort.column == 7 && (a.discrimination.is_none() || b.discrimination.is_none());
         let order = if sort.descending && !missing_d {
             order.reverse()
         } else {
@@ -680,7 +692,7 @@ pub fn themes_legend(c: &CorrectTexts) -> String {
 fn decision_lines(
     report: &Report,
     paper: &Paper,
-    before: &[(String, f64)],
+    before: &[Effect],
     c: &CorrectTexts,
     lang: Lang,
 ) -> Vec<(String, Sentence)> {
@@ -714,24 +726,54 @@ fn decision_lines(
                     &[("options", quote_all(&a.question, options))],
                 ),
             };
-            if let (Some((_, was)), Some(now)) = (
-                before.iter().find(|(q, _)| *q == a.question),
+            if let (Some(effect), Some(now)) = (
+                before.iter().find(|e| e.question == a.question),
                 report.mean_mark,
             ) {
-                line.push(Piece::Text(format!(
-                    " · {}",
-                    fill(
-                        c.effect,
-                        &[
-                            ("before", decimal(*was, 1, lang)),
-                            ("after", decimal(now, 1, lang)),
-                        ],
-                    )
-                )));
+                line.push(Piece::Text(format!(" · {}", effect_text(effect, now, c, lang))));
             }
             (a.question.clone(), line)
         })
         .collect()
+}
+
+/// What a decision did, in words: the class mean ("unchanged" when it did not move), then
+/// the marks it changed, the largest first: "2 marks change: Leo 8.9 → 7.5, Priya 14.4 → 13.8".
+pub fn effect_text(effect: &Effect, now: f64, c: &CorrectTexts, lang: Lang) -> String {
+    let (was, after) = (decimal(effect.mean, 1, lang), decimal(now, 1, lang));
+    let mean = if was == after {
+        fill(c.effect_same, &[("after", after)])
+    } else {
+        fill(c.effect, &[("before", was), ("after", after)])
+    };
+    if effect.changes.is_empty() {
+        return format!("{mean} · {}", c.effect_no_mark);
+    }
+    const SHOWN: usize = 3;
+    let mut names: Vec<String> = effect
+        .changes
+        .iter()
+        .take(SHOWN)
+        .map(|m| {
+            format!(
+                "{} {} → {}",
+                m.name,
+                decimal(f64::from(m.before), 1, lang),
+                decimal(f64::from(m.after), 1, lang)
+            )
+        })
+        .collect();
+    if effect.changes.len() > SHOWN {
+        names.push("…".to_string());
+    }
+    let marks = fill(
+        c.effect_marks,
+        &[
+            ("n", effect.changes.len().to_string()),
+            ("list", names.join(", ")),
+        ],
+    );
+    format!("{mean} · {marks}")
 }
 
 /// What the report view hands back.
@@ -754,7 +796,7 @@ pub enum ReportAction {
 fn decisions_view(
     report: &Report,
     paper: &Paper,
-    before: &[(String, f64)],
+    before: &[Effect],
     titled: bool,
     c: &'static CorrectTexts,
     lang: Lang,
@@ -924,6 +966,14 @@ pub fn report_view(
     let anomalies: Vec<String> = report
         .anomalies
         .iter()
+        .filter(|a| is_concern(a))
+        .map(|a| anomaly_line(a, c))
+        .collect();
+    // Extra time declared: told apart, as information, with the time it gave.
+    let arrangements: Vec<String> = report
+        .anomalies
+        .iter()
+        .filter(|a| !is_concern(a))
         .map(|a| anomaly_line(a, c))
         .collect();
     let mut rows = mark_rows(report);
@@ -1068,7 +1118,7 @@ pub fn report_view(
                 table { class: "marks questions",
                     thead { tr {
                         for (k, col) in c.questions_columns.iter().enumerate() {
-                            {sort_header(col, k, view.questions, !matches!(k, 1 | 5 | 6), c, sort_questions_by)}
+                            {sort_header(col, k, view.questions, !matches!(k, 1 | 6 | 7), c, sort_questions_by)}
                         }
                         th { scope: "col", span { class: "sr-only", "{c.open_question}" } }
                     } }
@@ -1077,9 +1127,10 @@ pub fn report_view(
                             tr { key: "{row.id}", class: if row.neutralized { "neutralized" } else { "" },
                                 td { class: "num", "Q{row.number}" }
                                 th { scope: "row", "{row.statement}" }
-                                td { class: "num", span { class: "meter {rate_class(row.success)}", style: "--share: {pct(row.success)}%" } " {pct(row.success)} %" }
-                                td { class: "num", "{pct(row.partial)} %" }
-                                td { class: "num", "{pct(row.blank)} %" }
+                                td { class: "num", span { class: "meter {rate_class(f64::from(row.shares[0]) / 100.0)}", style: "--share: {row.shares[0]}%" } " {row.shares[0]} %" }
+                                td { class: "num", "{row.shares[1]} %" }
+                                td { class: "num", "{row.shares[2]} %" }
+                                td { class: "num", "{row.shares[3]} %" }
                                 td {
                                     if let Some((html, share)) = wrong {
                                         span { class: "quoted", dangerous_inner_html: "{html}" }
@@ -1109,6 +1160,12 @@ pub fn report_view(
         }
         section { class: "card",
             h2 { "{numbered[5]}" }
+            if !arrangements.is_empty() {
+                div { class: "notice info arrangements",
+                    p { Glyph { icon: Icon::Clock } " {c.arrangements_title}" }
+                    ul { for (k, line) in arrangements.into_iter().enumerate() { li { key: "{k}", "{line}" } } }
+                }
+            }
             div { class: "actions",
                 IconButton { icon: Icon::Print, label: c.print_all, shown: true, onclick: move |_| on_action.call(ReportAction::PrintSheets) }
             }
@@ -1126,13 +1183,22 @@ pub fn report_view(
                                 th { scope: "row",
                                     "{row.name}"
                                     if row.flagged { " " span { class: "pill part flag", title: "{c.flagged}", Glyph { icon: Icon::Warning } span { class: "sr-only", "{c.flagged}" } } }
+                                    if row.extension != TimeExtension::None {
+                                        " " span { class: "pill info", title: "{c.extra_time_pill}", Glyph { icon: Icon::Clock } " {row.extension.label()}" }
+                                    }
                                 }
                                 td { class: "num mark {mark_class(row.mark)}", "{decimal(f64::from(row.mark), 1, lang)}" }
                                 td { class: "num", "{row.correct}" }
                                 td { class: "num", "{row.partial}" }
                                 td { class: "num", "{row.wrong}" }
                                 td { class: "num", "{row.blank}" }
-                                td { class: "num", "{minutes(row.seconds)}" }
+                                td { class: "num",
+                                    "{minutes(row.seconds)}"
+                                    // The time against the student's own limit, extra time included.
+                                    if row.extension != TimeExtension::None && row.limit > 0 {
+                                        span { class: "muted small-text", " / {minutes(row.limit)}" }
+                                    }
+                                }
                                 td { class: "row-actions",
                                     IconButton { icon: Icon::Sheet, label: c.open_sheet, tip: c.tip_open_sheet, shown: true, onclick: { let copy_id = row.copy_id.clone(); move |_| on_action.call(ReportAction::Sheet(copy_id.clone())) } }
                                     IconButton { icon: Icon::Clock, label: c.open_timeline, tip: c.tip_open_timeline, shown: true, onclick: { let copy_id = row.copy_id.clone(); move |_| on_action.call(ReportAction::Timeline(copy_id.clone())) } }
@@ -1146,14 +1212,6 @@ pub fn report_view(
     }
 }
 
-fn share_of(count: u32, of: u32) -> f64 {
-    if of == 0 {
-        0.0
-    } else {
-        f64::from(count) / f64::from(of)
-    }
-}
-
 /// One question's page: its statement, how the class answered (every share out of all the
 /// copies, the blanks on a line of their own), D in words, the candidates who reported it, and
 /// the teacher's decision on its key, whatever the figures say.
@@ -1161,7 +1219,7 @@ pub fn question_view(
     report: &Report,
     paper: &Paper,
     id: &str,
-    before: &[(String, f64)],
+    before: &[Effect],
     t: &'static Texts,
     lang: Lang,
     on_action: EventHandler<ReportAction>,
@@ -1220,12 +1278,14 @@ pub fn question_view(
             )
         })
         .collect();
+    let shares = stats.outcome_percents();
     let figures = fill(
         c.question_figures,
         &[
-            ("right", pct(share_of(stats.right, asked))),
-            ("partial", pct(stats.partial_rate())),
-            ("blank", pct(stats.blank_rate())),
+            ("right", shares[0].to_string()),
+            ("partial", shares[1].to_string()),
+            ("wrong", shares[2].to_string()),
+            ("blank", shares[3].to_string()),
             ("n", asked.to_string()),
         ],
     );
@@ -1267,7 +1327,7 @@ pub fn question_view(
         })
         .filter(|(_, also, _)| report.decision(id) != Some(&also.decision))
         .collect();
-    let decided: Vec<(String, f64)> = before.iter().filter(|(q, _)| q == id).cloned().collect();
+    let decided: Vec<Effect> = before.iter().filter(|e| e.question == id).cloned().collect();
     let mine = Report {
         adjustments: report
             .adjustments
@@ -1374,6 +1434,7 @@ pub fn timeline_view(
                 question_id,
                 selected,
                 status,
+                step,
                 change,
                 ..
             } => {
@@ -1401,7 +1462,12 @@ pub fn timeline_view(
                     (None, Status::Partial) => "tl-answer part",
                     (None, _) => "tl-answer bad",
                 };
-                if let Some(change) = change {
+                match step {
+                    Step::Added => tail.push_str(&format!(" · {}", c.tl_added)),
+                    Step::Removed => tail.push_str(&format!(" · {}", c.tl_removed)),
+                    Step::First | Step::Replaced => {}
+                }
+                if let (Step::Replaced, Some(change)) = (step, change) {
                     let k = match change {
                         Change::RightToWrong => 0,
                         Change::WrongToRight => 1,
@@ -1519,9 +1585,9 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                     Block::Media(_) => None,
                 })
                 .collect();
-            // Each ticked option, the wrong ones marked; each right one left unticked, marked
-            // forgotten: the student sees at once what was too much and what was missing.
-            let mut chosen: Vec<(String, &'static str, &'static str)> = m
+            // What was ticked, the wrong ones marked, then on a line of its own what was missed:
+            // a forgotten answer is never read as one the student gave.
+            let chosen: Vec<(String, &'static str, &'static str)> = m
                 .chosen
                 .iter()
                 .filter_map(|id| q.option(id))
@@ -1539,20 +1605,15 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                     )
                 })
                 .collect();
-            if !m.chosen.is_empty() && q.is_multiple() && !m.key_in_doubt {
-                chosen.extend(
-                    q.options
-                        .iter()
-                        .filter(|o| o.is_correct && !m.chosen.contains(&o.id))
-                        .map(|o| {
-                            (
-                                markdown::inline(&o.text, &formulas),
-                                c.sheet_missing,
-                                "chosen-answer missing",
-                            )
-                        }),
-                );
-            }
+            let missed: Vec<String> = if !m.chosen.is_empty() && q.is_multiple() && !m.key_in_doubt {
+                q.options
+                    .iter()
+                    .filter(|o| o.is_correct && !m.chosen.contains(&o.id))
+                    .map(|o| markdown::inline(&o.text, &formulas))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let right: Vec<(String, String)> = q
                 .options
                 .iter()
@@ -1579,12 +1640,22 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
                 article { class: "mistake",
                     p { class: "mistake-number", strong { "Q{number}" } }
                     for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
-                    p { strong { "{c.sheet_yours}" } " "
-                        if chosen.is_empty() { em { "{c.sheet_blank}" } }
-                        for (k, (html, mark, class)) in chosen.into_iter().enumerate() {
-                            span { key: "{k}", class: "{class}",
-                                span { dangerous_inner_html: "{html}" }
-                                if !mark.is_empty() { " " em { "({mark})" } }
+                    if chosen.is_empty() {
+                        p { em { "{c.sheet_blank}" } }
+                    } else {
+                        p { strong { "{c.sheet_yours}" } " "
+                            for (k, (html, mark, class)) in chosen.into_iter().enumerate() {
+                                span { key: "{k}", class: "{class}",
+                                    span { dangerous_inner_html: "{html}" }
+                                    if !mark.is_empty() { " " em { "({mark})" } }
+                                }
+                            }
+                        }
+                    }
+                    if !missed.is_empty() {
+                        p { class: "missed-answers", strong { "{c.sheet_missing}" } " "
+                            for (k, html) in missed.into_iter().enumerate() {
+                                span { key: "{k}", class: "chosen-answer missing", span { dangerous_inner_html: "{html}" } }
                             }
                         }
                     }
@@ -1794,11 +1865,7 @@ pub fn CorrectSpace(
     } else {
         fill(c.copies_in, &[("n", copies.to_string())])
     };
-    let before: Vec<(String, f64)> = state
-        .adjustments
-        .iter()
-        .filter_map(|a| Some((a.question.clone(), state.mean_without(&a.question)?)))
-        .collect();
+    let before: Vec<Effect> = state.effects();
     let current = page();
     let sheet = match (&report, &current) {
         (Some(report), Page::Sheet(copy_id)) => state.sheet(report, copy_id),
@@ -1859,8 +1926,7 @@ pub fn CorrectSpace(
             });
         }
     });
-    // The way back floats at the bottom of the window: always in view, whatever the length of
-    // the page and the height of the tool bar.
+    // The way back heads the page, in its flow, held under the tool bar while the page scrolls.
     let back = rsx! {
         span { id: "correct-page" }
         div { class: "actions back-bar",
@@ -1959,9 +2025,9 @@ pub fn CorrectSpace(
                 if !report.students.is_empty() {
                     div { class: "actions export-bar",
                         IconMenu { icon: Icon::Download, label: c.export, tip: c.tip_export, shown: true,
-                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded("notes.csv", csv::notes(&p, &r, labels)) }, "{c.export_notes}" }
-                            button { onclick: { let r = report.clone(); move |_| downloaded("themes.csv", csv::themes(&r, labels)) }, "{c.export_themes}" }
-                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded("questions.csv", csv::questions(&p, &r, labels)) }, "{c.export_questions}" }
+                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded(labels.files[0], csv::notes(&p, &r, labels)) }, "{c.export_notes}" }
+                            button { onclick: { let r = report.clone(); move |_| downloaded(labels.files[1], csv::themes(&r, labels)) }, "{c.export_themes}" }
+                            button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded(labels.files[2], csv::questions(&p, &r, labels)) }, "{c.export_questions}" }
                         }
                         if let Some(line) = message() { span { role: "status", class: "muted", "{line}" } }
                     }

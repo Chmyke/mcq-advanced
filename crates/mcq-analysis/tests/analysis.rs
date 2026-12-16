@@ -325,12 +325,35 @@ fn spreadsheets_open_in_french_spreadsheet_software() {
     assert!(!notes.contains('\r'));
     let themes = csv::themes(&report, &csv::FR);
     assert!(themes.contains("Theme 0;4;1;75,0;1;0;0;0,0;;"), "{themes}");
-    let questions = csv::questions(&p, &report, &csv::EN);
+    let questions = csv::questions(&p, &report, &csv::FR);
     assert!(
-        questions.contains("QUESTION;q0;t0;3;100.0;0;"),
+        questions.contains("QUESTION;q0;t0;3;100,0;0;"),
         "{questions}"
     );
-    assert!(questions.contains("\n  RIGHT;q0;"), "{questions}");
+    assert!(questions.contains("\n  RIGHT;q0;") || questions.contains("\n  BONNE;q0;"), "{questions}");
+}
+
+/// V2-04: an English spreadsheet takes commas between fields and points in numbers, under an
+/// English name; durations never round down to 0 and texts stay whole.
+#[test]
+fn spreadsheets_open_in_english_spreadsheet_software() {
+    let mut p = paper(4, 1);
+    let long = "A statement long enough to have been cut before, ".repeat(3);
+    p.questions[0].body = vec![mcq_model::Block::Text(long.clone())];
+    let mut copy = scored(&p, "Smith, Ann", 3);
+    copy.submission.elapsed_seconds = 49;
+    let report = analyse(&p, ID, &[copy]);
+    assert_eq!(csv::EN.files[0], "marks.csv");
+    assert_eq!(csv::FR.files[0], "notes.csv");
+    let marks = csv::notes(&p, &report, &csv::EN);
+    assert!(marks.starts_with("\u{feff}Name,Mark /20,"), "{marks}");
+    assert!(marks.contains("\n\"Smith, Ann\",15.0,3,1,0,0.8,"), "{marks}");
+    let header = marks.lines().next().unwrap_or_default();
+    assert_eq!(header.matches("Minutes").count(), 1, "{header}");
+    assert!(!header.contains("min:s"), "{header}");
+    let questions = csv::questions(&p, &report, &csv::EN);
+    assert!(questions.contains("QUESTION,q0,t0,3,100.0,0,"), "{questions}");
+    assert!(questions.contains(long.trim_end()), "{questions}");
 }
 
 #[test]
@@ -915,7 +938,7 @@ fn reported_questions_come_first_for_the_teacher() {
 
     let questions = csv::questions(&p, &report, &csv::EN);
     assert!(
-        questions.contains(";REPORTED AS UNCLEAR by 1 · "),
+        questions.contains(",REPORTED AS UNCLEAR by 1 · "),
         "{questions}"
     );
     let questions = csv::questions(&p, &report, &csv::FR);
@@ -1176,11 +1199,11 @@ fn spreadsheets_add_the_screens_columns_after_the_earlier_ones() {
     let notes = csv::notes(&p, &report, &csv::FR);
     let header = notes.lines().next().unwrap_or_default();
     assert!(
-        header.starts_with("\u{feff}Nom;Note /20;Justes;Fausses;Sans réponse;Minutes;Dépassement (min);Sorties de fenêtre;Anomalies;En partie justes;Durée (min:s);Questions notées;Theme 0 %"),
+        header.starts_with("\u{feff}Nom;Note /20;Justes;Fausses;Sans réponse;Minutes;Dépassement (min);Sorties de fenêtre;Anomalies;En partie justes;Questions notées;Theme 0 %"),
         "{header}"
     );
     assert!(
-        notes.contains("Alex;10,0;1;1;0;2;0;0;;0;2:25;2;"),
+        notes.contains("Alex;10,0;1;1;0;2,4;0,0;0;;0;2;"),
         "{notes}"
     );
     let questions = csv::questions(&p, &report, &csv::FR);
@@ -1190,4 +1213,51 @@ fn spreadsheets_add_the_screens_columns_after_the_earlier_ones() {
     );
     assert!(questions.contains(";bonne réponse\n"), "{questions}");
     assert!(!questions.contains("\\frac"), "{questions}");
+}
+
+/// V1-08: right, partly right, wrong and blank add up to 100 on every question, in whole
+/// percents, whatever the rounding.
+#[test]
+fn the_outcomes_of_a_question_add_up_to_100() {
+    use mcq_analysis::whole_percents;
+    assert_eq!(whole_percents([1, 1, 1, 0]), [34, 33, 33, 0]);
+    assert_eq!(whole_percents([1, 2, 0, 0]), [33, 67, 0, 0]);
+    assert_eq!(whole_percents([0, 0, 0, 0]), [0, 0, 0, 0]);
+    assert_eq!(whole_percents([7, 0, 0, 0]), [100, 0, 0, 0]);
+    for counts in [[2, 3, 5, 7], [1, 1, 1, 1], [9, 4, 0, 2], [13, 1, 1, 0]] {
+        assert_eq!(whole_percents(counts).iter().sum::<u32>(), 100, "{counts:?}");
+    }
+}
+
+/// V1-15: ticking the boxes of an answer with several one by one completes it, it does not
+/// change it; taking a box back is told apart.
+#[test]
+fn completing_an_answer_with_several_boxes_is_not_a_change() {
+    use mcq_analysis::timeline::{Event, Step, timeline};
+    use mcq_model::{LogEntry, LogKind};
+    let mut p = paper(1, 1);
+    for (k, o) in p.questions[0].options.iter_mut().enumerate() {
+        o.is_correct = k < 3;
+    }
+    let mut c = copy(&p, "Ines", &[None], 600);
+    c.submission.log = vec![
+        LogEntry::new(10, LogKind::Tick, "q0", "q0-o1"),
+        LogEntry::new(20, LogKind::Tick, "q0", "q0-o2"),
+        LogEntry::new(30, LogKind::Tick, "q0", "q0-o3"),
+        LogEntry::new(40, LogKind::Untick, "q0", "q0-o3"),
+    ];
+    let t = timeline(&p, &c.submission);
+    let steps: Vec<Step> = t
+        .moments
+        .iter()
+        .filter_map(|m| match &m.event {
+            Event::Answer { step, .. } => Some(*step),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [Step::First, Step::Added, Step::Added, Step::Removed]
+    );
+    assert_eq!(t.changes(), 1, "only the box taken back reconsiders the answer");
 }

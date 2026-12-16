@@ -176,18 +176,21 @@ in class. "Print all revision sheets" prints the class's sheets, one per page.
 
 ## Spreadsheets
 
-`notes.csv` (one row per student, one column per theme), `themes.csv` and `questions.csv` (one row
-per question, one sub-row per option): UTF-8 with a byte order mark, `;` between fields, numbers
-with one decimal (a comma in French), as the earlier tool wrote them. The export menu says what
-each file is for.
+The marks (`notes.csv` in French, `marks.csv` in English; one row per student, one column per
+theme), `themes.csv` and `questions.csv` (one row per question, one sub-row per option): UTF-8
+with a byte order mark, numbers with one decimal. Fields and decimals follow the language of the
+interface, as its spreadsheet software expects them: `;` between fields and a decimal comma in
+French, as the earlier tool wrote them; `,` between fields and a decimal point in English, so an
+English spreadsheet opens them in columns. The export menu says what each file is for.
 
 **Compatible with the earlier tool.** Its columns keep their place and meaning; new columns are
 added after them, never in place of one:
 
-- `notes.csv`: "Partly correct", "Duration (min:s)" (exact) and "Questions graded" after the
-  first nine columns, before the theme columns. No footer row: a row that is not a student
-  would be read as one.
+- the marks: "Partly correct" and "Questions graded" after the first nine columns, before the
+  theme columns. "Minutes" and "Overtime (min)" are minutes to a tenth (49 s reads 0.8, never 0),
+  the overtime against the student's own limit, extra time included. No footer row: a row that
+  is not a student would be read as one.
 - `questions.csv`: at the end of every row, the question's number, its theme's name, the level in
   words, the share of the class, % partly right, % blank and the row's role (right or wrong
-  option).
-- Statements and options are written as read: no Markdown marks, formulas as by hand.
+  option). "Question" and "Theme" stay the ids the earlier tool wrote; the names follow.
+- Statements and options are written whole and as read: no Markdown marks, formulas as by hand.

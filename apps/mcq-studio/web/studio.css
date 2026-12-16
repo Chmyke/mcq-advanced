@@ -227,6 +227,8 @@ p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: va
 .pill { display: inline-flex; align-items: center; gap: .25rem; min-width: 1.6em; justify-content: center; padding: .05rem .5rem; border-radius: 999px; border: 1px solid currentColor; font-size: .85em; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pill.ok { color: var(--ok); } .pill.part { color: var(--part); } .pill.ko { color: var(--ko); }
 .pill.flag { padding: .05rem .3rem; }
+.pill.info { color: var(--accent); background: var(--accent-soft); }
+.arrangements p, .arrangements ul { margin: .2rem 0; }
 /* A share as a short bar before its figure. */
 .meter { display: inline-block; vertical-align: middle; width: 4rem; height: .5rem; border-radius: .25rem; background: linear-gradient(to right, var(--muted) var(--share), var(--border) var(--share)); }
 .meter.ok { background: linear-gradient(to right, var(--ok) var(--share), var(--border) var(--share)); }
@@ -244,9 +246,9 @@ p.d.ko { color: var(--ko); } p.d.part { color: var(--part); } p.d.ok { color: va
 .export-bar { justify-content: flex-start; align-items: center; margin-bottom: .5rem; }
 .export-bar .menu-list { min-width: min(26rem, 90vw); }
 .export-bar .menu-list button { text-align: left; white-space: normal; }
-/* The way back stays in view on a long page, clear of the tool bar whatever its height. */
-.back-bar { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0; }
-.back-bar button { box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+/* The way back heads the page, in its flow, and stays under the tool bar while the page
+   scrolls: it never lies over a button or a line of the page. */
+.back-bar { position: sticky; top: calc(var(--studio-bar, 4.2rem) + .5rem); z-index: 1; margin: 0 0 .75rem; padding: .35rem 0; background: var(--bg); }
 #correct-page { display: block; scroll-margin-top: 10rem; }
 .finding-group .table-scroll + .small-text, .card .table-scroll + .small-text { margin-top: .5rem; }
 /* A table cell stays a cell: flex on it broke its borders. */
@@ -287,6 +289,7 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
   .status-line { position: sticky; top: 0; z-index: 2; }
   .write { grid-template-columns: 1fr; }
   .question-list { position: static; max-height: 40vh; }
+  .back-bar { position: static; }
   .theme-row, .two-columns, .code-meta { grid-template-columns: 1fr; }
 }
 
@@ -327,13 +330,17 @@ details.advanced > summary .glyph { width: 1em; height: 1em; vertical-align: -.1
 .timeline-strip .bad { background: var(--ko); }
 .timeline-strip .part { background: var(--part); }
 .timeline-strip .tl-change { top: -2px; bottom: -2px; min-width: 4px; }
-.timeline-strip .tl-away { background: var(--warn-bg); border-left: 2px solid var(--warn); opacity: .9; }
+/* Away from the exam window: grey, as the legend says. */
+.timeline-strip .tl-away { background: var(--border); border-left: 2px solid var(--muted); }
 .timeline-strip .tl-submit { background: var(--accent); min-width: 4px; }
 .timeline-list { list-style: none; padding: 0; margin: 0; }
 .timeline-list li { padding: .25rem 0; border-bottom: 1px solid var(--border); }
 .timeline-list .time { color: var(--muted); margin-right: .5rem; }
 .timeline-list .tl-change.bad { color: var(--ko); }
-.timeline-list .tl-away { color: var(--warn); }
+.timeline-list .tl-away { color: var(--muted); }
+.timeline-list .tl-answer.good { color: var(--ok); }
+.timeline-list .tl-answer.part { color: var(--part); }
+.timeline-list .tl-answer.bad { color: var(--ko); }
 .timeline-list .tl-change.good { color: var(--ok); }
 .timeline-list .tl-change.part { color: var(--part); }
 

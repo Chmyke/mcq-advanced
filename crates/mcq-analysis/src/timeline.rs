@@ -20,7 +20,10 @@ pub enum Event {
         /// Option ids ticked once this moment is over.
         selected: Vec<String>,
         status: Status,
-        /// The answer replaced one that was already given.
+        /// What the click did to the answer already there.
+        step: Step,
+        /// The answer was replaced, or a box taken back: how it then stood against before.
+        /// Never for a first answer or a box added to an answer with several.
         change: Option<Change>,
     },
     /// The student cleared the question.
@@ -33,6 +36,19 @@ pub enum Event {
         seconds: u32,
     },
     Submitted,
+}
+
+/// What a click did to a question's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The first answer to the question.
+    First,
+    /// A box added to an answer with several: the answer goes on, it does not change.
+    Added,
+    /// A box taken back from an answer with several.
+    Removed,
+    /// One answer put in place of another.
+    Replaced,
 }
 
 /// How a given answer was replaced by another.
@@ -176,9 +192,19 @@ pub fn timeline_with(paper: &Paper, adjustments: &[Adjustment], copy: &Submissio
                     }
                 } else {
                     let status = graded(paper, adjustments, &question_id, &after);
+                    let step = if before.is_empty() {
+                        Step::First
+                    } else if before.iter().all(|o| after.contains(o)) {
+                        Step::Added
+                    } else if after.iter().all(|o| before.contains(o)) {
+                        Step::Removed
+                    } else {
+                        Step::Replaced
+                    };
                     // A change is judged on entirely right answers: partly right counts as wrong.
+                    // Completing an answer with several boxes is not changing it.
                     let right = status == Status::Correct;
-                    let change = (!before.is_empty()).then(|| {
+                    let change = matches!(step, Step::Removed | Step::Replaced).then(|| {
                         let was_right =
                             graded(paper, adjustments, &question_id, &before) == Status::Correct;
                         match (was_right, right) {
@@ -198,6 +224,7 @@ pub fn timeline_with(paper: &Paper, adjustments: &[Adjustment], copy: &Submissio
                         question_id,
                         selected: after,
                         status,
+                        step,
                         change,
                     }
                 };

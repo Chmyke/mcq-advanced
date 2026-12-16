@@ -142,6 +142,19 @@ impl QuestionStats {
         share(self.partial, self.asked as usize)
     }
 
+    /// Copies that ticked something and earned nothing.
+    pub fn wrong(&self) -> u32 {
+        self.asked
+            .saturating_sub(self.right + self.partial + self.blank)
+    }
+
+    /// Right, partly right, wrong and blank, in whole percents of the copies that met the
+    /// question, adding up to exactly 100 (largest remainders): the table and the question's
+    /// page say the same figures. All zero without a copy.
+    pub fn outcome_percents(&self) -> [u32; 4] {
+        whole_percents([self.right, self.partial, self.wrong(), self.blank])
+    }
+
     /// The wrong option ticked by the most copies, if any was.
     pub fn top_wrong(&self) -> Option<&OptionStats> {
         self.options
@@ -525,6 +538,62 @@ pub fn analyse_with(
     report.findings = findings(&report);
     report.anomalies.extend(anomalies(paper, &kept, &report));
     report
+}
+
+/// A student's mark before and after a decision, out of 20.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkChange {
+    pub name: String,
+    pub before: f32,
+    pub after: f32,
+}
+
+/// The marks a decision changed, as they read to a tenth: copies matched by id, the largest
+/// change first, then by name.
+pub fn mark_changes(before: &Report, after: &Report) -> Vec<MarkChange> {
+    let tenth = |mark: f32| (mark * 10.0).round();
+    let mut changes: Vec<MarkChange> = after
+        .students
+        .iter()
+        .filter_map(|now| {
+            let was = before.students.iter().find(|s| s.copy_id == now.copy_id)?;
+            (tenth(was.mark) != tenth(now.mark)).then(|| MarkChange {
+                name: now.name.clone(),
+                before: was.mark,
+                after: now.mark,
+            })
+        })
+        .collect();
+    changes.sort_by(|a, b| {
+        (b.after - b.before)
+            .abs()
+            .total_cmp(&(a.after - a.before).abs())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    changes
+}
+
+/// Counts as whole percents of their sum that add up to exactly 100: each gets its floor, then
+/// the largest remainders get one more (ties to the first). All zero for an empty sum.
+pub fn whole_percents<const N: usize>(counts: [u32; N]) -> [u32; N] {
+    let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+    let mut out = [0_u32; N];
+    if total == 0 {
+        return out;
+    }
+    let mut remainders = [(0_u64, 0_usize); N];
+    let mut given = 0_u64;
+    for (k, &count) in counts.iter().enumerate() {
+        let scaled = u64::from(count) * 100;
+        out[k] = u32::try_from(scaled / total).unwrap_or(100);
+        given += scaled / total;
+        remainders[k] = (scaled % total, k);
+    }
+    remainders.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for &(_, k) in remainders.iter().take(usize::try_from(100 - given).unwrap_or(0)) {
+        out[k] += 1;
+    }
+    out
 }
 
 fn share(count: u32, of: usize) -> f64 {
