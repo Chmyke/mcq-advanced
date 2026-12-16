@@ -1549,7 +1549,9 @@ mod tests {
         );
         s.select(&q2);
         let written = s.project.paper.questions[1].options[1].explanation.clone();
-        s.edit_question(&q2, Part::Answer('A'), |q| q.options[0].text = "Typed".into());
+        s.edit_question(&q2, Part::Answer('A'), |q| {
+            q.options[0].text = "Typed".into()
+        });
         s.edit_question(&q2, Part::Explanation('B'), |q| {
             q.options[1].explanation = "Because".into();
         });
@@ -1620,7 +1622,10 @@ mod tests {
         );
         assert!(s.take_back());
         assert_eq!(s.project.paper.questions[1].id, removed);
-        assert_eq!(s.project.paper.question(&other).map(|q| q.rule.as_str()), Some("Kept"));
+        assert_eq!(
+            s.project.paper.question(&other).map(|q| q.rule.as_str()),
+            Some("Kept")
+        );
         assert_eq!(
             crate::texts::EN.announce(s.announce.as_ref().expect("told")),
             "Question 2 restored."
@@ -1628,6 +1633,9 @@ mod tests {
         // Ctrl+Z after it removes the question again, the rule stays.
         assert!(s.undo());
         assert!(s.project.paper.question(&removed).is_none());
-        assert_eq!(s.project.paper.question(&other).map(|q| q.rule.as_str()), Some("Kept"));
+        assert_eq!(
+            s.project.paper.question(&other).map(|q| q.rule.as_str()),
+            Some("Kept")
+        );
     }
 }

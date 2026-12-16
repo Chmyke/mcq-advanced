@@ -1,7 +1,7 @@
 //! What the Studio opens: its own papers, and the banks of other tools.
 
 use mcq_studio::actions::{
-    import_question, is_paper_file, read_paper, read_pasted, readable_title,
+    file_stem, import_question, is_paper_file, read_paper, read_pasted, readable_title,
 };
 use mcq_studio::texts::{EN, FR};
 
@@ -167,6 +167,10 @@ fn a_file_name_reads_as_a_title() {
         "Les solutions aqueuses"
     );
     assert_eq!(readable_title("solutions"), "Solutions");
+    // V2-23: no extension left in the title.
+    assert_eq!(file_stem("biology-bank-y10.gift.txt"), "biology-bank-y10");
+    assert_eq!(file_stem("bank.xml"), "bank");
+    assert_eq!(file_stem("v1.2 notes.txt"), "v1.2 notes");
     assert_eq!(readable_title("élèves 2nde"), "Élèves 2nde");
     assert_eq!(readable_title("__"), "");
 }

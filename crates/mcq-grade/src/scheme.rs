@@ -152,7 +152,10 @@ pub fn describe(scheme: &Scheme, lang: Lang) -> Vec<String> {
     let t = texts::of(lang);
     let mut parts = Vec::new();
     if scheme.questions > 0 {
-        parts.push(t.value.replace("{v}", &decimal(scheme.question_on_20, lang)));
+        parts.push(
+            t.value
+                .replace("{v}", &decimal(scheme.question_on_20, lang)),
+        );
     } else {
         parts.push(t.value_alone.to_string());
     }
@@ -257,7 +260,10 @@ mod tests {
         assert!(close(blind_guess(&q, Scoring::Partial, 1.0 / 3.0), 0.0));
         assert!(close(blind_guess(&q, Scoring::AllOrNothing, 0.25), 0.0625));
         let tf = question(2, 1);
-        assert!(close(blind_guess(&tf, Scoring::Partial, 1.0 / 3.0), 1.0 / 3.0));
+        assert!(close(
+            blind_guess(&tf, Scoring::Partial, 1.0 / 3.0),
+            1.0 / 3.0
+        ));
         assert!(close(blind_guess(&tf, Scoring::Partial, 1.0), 0.0));
         assert_eq!(blind_guess(&question(3, 0), Scoring::Partial, 1.0), None);
     }
@@ -319,10 +325,7 @@ mod tests {
         );
         assert!(fr.contains("Une question sans réponse vaut 0."), "{fr}");
         assert!(!fr.contains("plusieurs réponses"), "{fr}");
-        assert_eq!(
-            advice(s.guess, Lang::Fr),
-            texts::of(Lang::Fr).advice_better
-        );
+        assert_eq!(advice(s.guess, Lang::Fr), texts::of(Lang::Fr).advice_better);
 
         paper.questions.push(question(4, 2));
         paper.scoring = Scoring::Partial;
@@ -330,7 +333,10 @@ mod tests {
         paper.unanswered_penalty = 2.0;
         let s = scheme(&paper);
         let en = describe(&s, Lang::En).join(" ");
-        assert!(en.contains("each wrong box ticked takes the same share off"), "{en}");
+        assert!(
+            en.contains("each wrong box ticked takes the same share off"),
+            "{en}"
+        );
         assert!(en.contains("A wrong answer is worth 0"), "{en}");
         assert!(
             en.contains("A question left blank takes off 2 points, that is 5.71 / 20."),

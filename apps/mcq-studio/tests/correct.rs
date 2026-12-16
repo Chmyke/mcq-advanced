@@ -488,9 +488,17 @@ fn tables_sort_by_any_column_both_ways() {
     assert_eq!(questions.len(), paper.questions.len());
     assert!(questions.iter().all(|q| !q.statement.contains('$')));
     sort_questions(&mut questions, Sort::default().toggle(2));
-    assert!(questions.windows(2).all(|w| w[0].shares[0] <= w[1].shares[0]));
+    assert!(
+        questions
+            .windows(2)
+            .all(|w| w[0].shares[0] <= w[1].shares[0])
+    );
     // V1-08: right, partly right, wrong and blank make the whole class on every line.
-    assert!(questions.iter().all(|q| q.shares.iter().sum::<u32>() == 100));
+    assert!(
+        questions
+            .iter()
+            .all(|q| q.shares.iter().sum::<u32>() == 100)
+    );
     sort_questions(&mut questions, Sort::default().toggle(7).toggle(7));
     let ds: Vec<f64> = questions.iter().filter_map(|q| q.discrimination).collect();
     assert!(ds.windows(2).all(|w| w[0] >= w[1]));

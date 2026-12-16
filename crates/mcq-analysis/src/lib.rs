@@ -590,7 +590,10 @@ pub fn whole_percents<const N: usize>(counts: [u32; N]) -> [u32; N] {
         remainders[k] = (scaled % total, k);
     }
     remainders.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    for &(_, k) in remainders.iter().take(usize::try_from(100 - given).unwrap_or(0)) {
+    for &(_, k) in remainders
+        .iter()
+        .take(usize::try_from(100 - given).unwrap_or(0))
+    {
         out[k] += 1;
     }
     out

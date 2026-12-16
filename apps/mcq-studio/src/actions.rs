@@ -116,14 +116,22 @@ fn read_text(
     lang: &str,
     french: bool,
 ) -> Result<(Project, Vec<mcq_model::Issue>), String> {
-    let words = if french { &crate::texts::FR } else { &crate::texts::EN };
+    let words = if french {
+        &crate::texts::FR
+    } else {
+        &crate::texts::EN
+    };
     let text = String::from_utf8(bytes).map_err(|_| words.not_text.to_string())?;
     if name.to_ascii_lowercase().ends_with(".md") {
         return Ok(read_source(&text));
     }
     let source = Source::detect(name, &text).ok_or_else(|| words.unknown_format.to_string())?;
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    Ok(read_bank(source, &text, &readable_title(stem), lang))
+    Ok(read_bank(
+        source,
+        &text,
+        &readable_title(file_stem(name)),
+        lang,
+    ))
 }
 
 fn read_source(text: &str) -> (Project, Vec<mcq_model::Issue>) {
@@ -168,6 +176,20 @@ pub fn read_pasted(
 
 /// Import warnings shown in the notice; the others are counted.
 const REPORTED: usize = 4;
+
+/// A file's name without its extensions, every known one: `bank.gift.txt` gives `bank`, so the
+/// title never shows `.gift` (V2-23).
+pub fn file_stem(name: &str) -> &str {
+    const KNOWN: [&str; 8] = ["txt", "gift", "xml", "csv", "tsv", "md", "qcm", "aiken"];
+    let mut stem = name;
+    while let Some((rest, ext)) = stem.rsplit_once('.') {
+        if rest.is_empty() || !KNOWN.contains(&ext.to_ascii_lowercase().as_str()) {
+            break;
+        }
+        stem = rest;
+    }
+    stem
+}
 
 /// A file name as a title: `les_solutions-aqueuses` gives `Les solutions aqueuses`.
 /// WHY: a bank without categories puts its questions in a theme named after the paper, and the

@@ -827,7 +827,10 @@ fn the_correction_opens_with_save_and_share_first() {
     });
     // V1-13: never "again" for a copy that was never saved.
     assert!(!save_only.contains("Save my copy again"), "{save_only}");
-    assert!(save_only.contains(Lang::En.texts().save_copy), "{save_only}");
+    assert!(
+        save_only.contains(Lang::En.texts().save_copy),
+        "{save_only}"
+    );
     assert!(!save_only.contains("Share this paper"), "{save_only}");
     let nothing = render(|| {
         result_actions(

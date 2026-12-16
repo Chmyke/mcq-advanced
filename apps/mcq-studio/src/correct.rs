@@ -730,7 +730,10 @@ fn decision_lines(
                 before.iter().find(|e| e.question == a.question),
                 report.mean_mark,
             ) {
-                line.push(Piece::Text(format!(" · {}", effect_text(effect, now, c, lang))));
+                line.push(Piece::Text(format!(
+                    " · {}",
+                    effect_text(effect, now, c, lang)
+                )));
             }
             (a.question.clone(), line)
         })
@@ -1332,7 +1335,11 @@ pub fn question_view(
         })
         .filter(|(_, also, _)| report.decision(id) != Some(&also.decision))
         .collect();
-    let decided: Vec<Effect> = before.iter().filter(|e| e.question == id).cloned().collect();
+    let decided: Vec<Effect> = before
+        .iter()
+        .filter(|e| e.question == id)
+        .cloned()
+        .collect();
     let mine = Report {
         adjustments: report
             .adjustments

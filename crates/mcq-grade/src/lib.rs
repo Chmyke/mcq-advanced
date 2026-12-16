@@ -7,8 +7,8 @@ pub mod scheme;
 pub mod texts;
 
 pub use mcq_model::Answer;
-pub use scheme::{GuessAdvice, Scheme, guess_advice};
 use mcq_model::{Paper, Question, Scoring, TimeExtension};
+pub use scheme::{GuessAdvice, Scheme, guess_advice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {

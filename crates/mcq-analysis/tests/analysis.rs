@@ -330,7 +330,10 @@ fn spreadsheets_open_in_french_spreadsheet_software() {
         questions.contains("QUESTION;q0;t0;3;100,0;0;"),
         "{questions}"
     );
-    assert!(questions.contains("\n  RIGHT;q0;") || questions.contains("\n  BONNE;q0;"), "{questions}");
+    assert!(
+        questions.contains("\n  RIGHT;q0;") || questions.contains("\n  BONNE;q0;"),
+        "{questions}"
+    );
 }
 
 /// V2-04: an English spreadsheet takes commas between fields and points in numbers, under an
@@ -347,12 +350,18 @@ fn spreadsheets_open_in_english_spreadsheet_software() {
     assert_eq!(csv::FR.files[0], "notes.csv");
     let marks = csv::notes(&p, &report, &csv::EN);
     assert!(marks.starts_with("\u{feff}Name,Mark /20,"), "{marks}");
-    assert!(marks.contains("\n\"Smith, Ann\",15.0,3,1,0,0.8,"), "{marks}");
+    assert!(
+        marks.contains("\n\"Smith, Ann\",15.0,3,1,0,0.8,"),
+        "{marks}"
+    );
     let header = marks.lines().next().unwrap_or_default();
     assert_eq!(header.matches("Minutes").count(), 1, "{header}");
     assert!(!header.contains("min:s"), "{header}");
     let questions = csv::questions(&p, &report, &csv::EN);
-    assert!(questions.contains("QUESTION,q0,t0,3,100.0,0,"), "{questions}");
+    assert!(
+        questions.contains("QUESTION,q0,t0,3,100.0,0,"),
+        "{questions}"
+    );
     assert!(questions.contains(long.trim_end()), "{questions}");
 }
 
@@ -1202,10 +1211,7 @@ fn spreadsheets_add_the_screens_columns_after_the_earlier_ones() {
         header.starts_with("\u{feff}Nom;Note /20;Justes;Fausses;Sans réponse;Minutes;Dépassement (min);Sorties de fenêtre;Anomalies;En partie justes;Questions notées;Theme 0 %"),
         "{header}"
     );
-    assert!(
-        notes.contains("Alex;10,0;1;1;0;2,4;0,0;0;;0;2;"),
-        "{notes}"
-    );
+    assert!(notes.contains("Alex;10,0;1;1;0;2,4;0,0;0;;0;2;"), "{notes}");
     let questions = csv::questions(&p, &report, &csv::FR);
     assert!(
         questions.contains("Combien vaut 1/2 ?;1;Theme 0;3 Appliquer;100,0;0,0;0,0;"),
@@ -1225,7 +1231,11 @@ fn the_outcomes_of_a_question_add_up_to_100() {
     assert_eq!(whole_percents([0, 0, 0, 0]), [0, 0, 0, 0]);
     assert_eq!(whole_percents([7, 0, 0, 0]), [100, 0, 0, 0]);
     for counts in [[2, 3, 5, 7], [1, 1, 1, 1], [9, 4, 0, 2], [13, 1, 1, 0]] {
-        assert_eq!(whole_percents(counts).iter().sum::<u32>(), 100, "{counts:?}");
+        assert_eq!(
+            whole_percents(counts).iter().sum::<u32>(),
+            100,
+            "{counts:?}"
+        );
     }
 }
 
@@ -1259,5 +1269,9 @@ fn completing_an_answer_with_several_boxes_is_not_a_change() {
         steps,
         [Step::First, Step::Added, Step::Added, Step::Removed]
     );
-    assert_eq!(t.changes(), 1, "only the box taken back reconsiders the answer");
+    assert_eq!(
+        t.changes(),
+        1,
+        "only the box taken back reconsiders the answer"
+    );
 }
