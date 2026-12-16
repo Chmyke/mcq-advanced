@@ -1377,7 +1377,10 @@ fn the_opening_screen_names_the_paper_and_its_mode_before_its_code() {
     assert_eq!(cover.title.as_deref(), Some(paper.title.as_str()));
     assert_eq!(cover.minutes, Some(paper.duration_minutes));
     let html = render(move || render::package_cover(&cover, true, Lang::Fr.texts()));
-    assert!(html.contains("class=\"mode-badge mode-practice\""), "{html}");
+    assert!(
+        html.contains("class=\"mode-badge mode-practice\""),
+        "{html}"
+    );
     assert!(html.contains("ENTRAÎNEMENT"), "{html}");
     assert!(
         html.contains(&format!("<h1>{}</h1>", paper.title)),

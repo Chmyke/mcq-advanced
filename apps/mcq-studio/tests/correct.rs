@@ -14,8 +14,8 @@ use mcq_model::{
 };
 use mcq_publish::{Mode, publish};
 use mcq_studio::correct::{
-    ReportAction, Sort, ViewState, flag_reason, mark_rows, question_rows, question_view, report_view,
-    sheet_view, sort_marks, sort_questions,
+    ReportAction, Sort, ViewState, flag_reason, mark_rows, question_rows, question_view,
+    report_view, sheet_view, sort_marks, sort_questions,
 };
 use mcq_studio::correction::{Correction, Effect, KeptPaper, Package, Refusal};
 use mcq_studio::texts::{EN, FR, Lang};
@@ -920,14 +920,23 @@ fn a_flagged_copy_says_why() {
         second: "Bob".into(),
         shared_wrong: 3,
     };
-    assert_eq!(flag_reason(&identical, "Ana", EN.correction), "same answers as Bob");
-    assert_eq!(flag_reason(&identical, "Bob", FR.correction), "mêmes réponses que Ana");
+    assert_eq!(
+        flag_reason(&identical, "Ana", EN.correction),
+        "same answers as Bob"
+    );
+    assert_eq!(
+        flag_reason(&identical, "Bob", FR.correction),
+        "mêmes réponses que Ana"
+    );
     let away = Anomaly::LeftWindow {
         name: "Ana".into(),
         times: 3,
         seconds_away: 90,
     };
-    assert_eq!(flag_reason(&away, "Ana", FR.correction), "3 sorties de la fenêtre");
+    assert_eq!(
+        flag_reason(&away, "Ana", FR.correction),
+        "3 sorties de la fenêtre"
+    );
     let (paper, copies) = synthetic();
     let mut report = analyse(&paper, synth::PAPER_ID, &copies);
     let names: Vec<String> = report.students.iter().map(|s| s.name.clone()).collect();
@@ -948,7 +957,11 @@ fn a_flagged_copy_says_why() {
         },
     ];
     let rows = mark_rows(&report);
-    let concerns = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.concerns.len());
+    let concerns = |name: &str| {
+        rows.iter()
+            .find(|r| r.name == name)
+            .map(|r| r.concerns.len())
+    };
     assert_eq!(concerns(&names[0]), Some(2));
     assert_eq!(concerns(&names[1]), Some(1));
     assert_eq!(concerns(&names[2]), Some(0));

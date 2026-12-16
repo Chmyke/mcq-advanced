@@ -588,7 +588,12 @@ pub fn flag_reason(anomaly: &Anomaly, name: &str, c: &CorrectTexts) -> String {
         Anomaly::Overtime { seconds, .. } => {
             fill(c.flag_overtime, &[("minutes", minutes(*seconds))])
         }
-        Anomaly::Fast { elapsed_seconds, .. } | Anomaly::Hurried { elapsed_seconds, .. } => {
+        Anomaly::Fast {
+            elapsed_seconds, ..
+        }
+        | Anomaly::Hurried {
+            elapsed_seconds, ..
+        } => {
             let template = if matches!(anomaly, Anomaly::Fast { .. }) {
                 c.flag_fast
             } else {
@@ -605,7 +610,11 @@ fn flag_cell(row: &MarkRow, c: &'static CorrectTexts) -> Element {
     if row.concerns.is_empty() {
         return rsx! {};
     }
-    let short: Vec<String> = row.concerns.iter().map(|a| flag_reason(a, &row.name, c)).collect();
+    let short: Vec<String> = row
+        .concerns
+        .iter()
+        .map(|a| flag_reason(a, &row.name, c))
+        .collect();
     let short = short.join(" \u{b7} ");
     let whole: Vec<String> = row.concerns.iter().map(|a| anomaly_line(a, c)).collect();
     let whole = whole.join("\n");

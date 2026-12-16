@@ -1453,7 +1453,7 @@ pub static FR: Texts = Texts {
     publish_blocked: "Corrigez les erreurs signalées dans Écrire avant de publier.",
     identity: "Votre clé de professeur",
     identity_hint: [
-        "À quoi elle sert : elle scelle les copies de vos élèves, vous seul pouvez les ouvrir et les corriger.",
+        "À quoi elle sert : elle scelle les copies de vos candidats, vous seul pouvez les ouvrir et les corriger.",
         "Comment l'avoir : la première fois, créez-la ici en une minute (une phrase de passe et un fichier .mcqid). Ensuite, chargez ce fichier.",
         "Pourquoi la garder : une seule clé pour tous vos QCM. Sans son fichier et sa phrase de passe, les copies restent illisibles.",
     ],
