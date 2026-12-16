@@ -6,6 +6,8 @@ use crate::Session;
 
 /// The final warning shows during the last five minutes.
 pub const WARNING_SECONDS: u32 = 300;
+/// The last warning shows during the last minute.
+pub const LAST_MINUTE_SECONDS: u32 = 60;
 /// The pace alert fires when the student is this many question budgets behind...
 pub const PACE_ALERT_BUDGETS: u32 = 3;
 /// ...and re-arms once back within this many.
@@ -21,6 +23,8 @@ pub struct TimeStatus {
     pub overtime_seconds: u32,
     /// True during the last `WARNING_SECONDS`.
     pub final_warning: bool,
+    /// True during the last `LAST_MINUTE_SECONDS`, final warning or not.
+    pub last_minute: bool,
     /// Seconds ahead (positive) or behind (negative) the even pace; 0 without a limit.
     pub lead_seconds: i64,
     /// True the moment the pace alert should be shown (once per lag).
@@ -46,6 +50,9 @@ impl TimeStatus {
         status.final_warning = limit > WARNING_SECONDS
             && status.remaining_seconds > 0
             && status.remaining_seconds <= WARNING_SECONDS;
+        status.last_minute = limit > LAST_MINUTE_SECONDS
+            && status.remaining_seconds > 0
+            && status.remaining_seconds <= LAST_MINUTE_SECONDS;
 
         if session.submitted || status.remaining_seconds == 0 {
             return status;

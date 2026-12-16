@@ -10,7 +10,8 @@ mod time;
 
 pub use save::{decode_session, encode_session};
 pub use time::{
-    PACE_ALERT_BUDGETS, PACE_REARM_BUDGETS, PaceGauge, TimeStatus, WARNING_SECONDS, format_duration,
+    LAST_MINUTE_SECONDS, PACE_ALERT_BUDGETS, PACE_REARM_BUDGETS, PaceGauge, TimeStatus,
+    WARNING_SECONDS, format_duration,
 };
 
 use mcq_model::{Answer, LogEntry, LogKind, Paper, Submission, TimeExtension};
@@ -248,6 +249,55 @@ impl Session {
         self.items.iter().filter(|i| i.reported).count()
     }
 
+    /// How the boxes ticked on the question at `index` compare with the count the paper
+    /// announces; `None` when the paper hides the count, the question has one answer, nothing is
+    /// ticked or the count is met.
+    /// WHY only an announced count: the student already reads it, so comparing with it reveals
+    /// nothing; a hidden count stays hidden.
+    pub fn tick_gap(&self, paper: &Paper, index: usize) -> Option<TickGap> {
+        if !paper.show_answer_count {
+            return None;
+        }
+        let item = self.items.get(index)?;
+        let question = paper.question(&item.question_id)?;
+        let wanted = question.answers_to_tick();
+        let ticked = item.selected.len();
+        if !question.is_multiple() || ticked == 0 || ticked == wanted {
+            return None;
+        }
+        Some(if ticked < wanted {
+            TickGap::Fewer
+        } else {
+            TickGap::More
+        })
+    }
+
+    /// The positions, from 0, of the questions whose ticks miss the announced count that way.
+    pub fn tick_gaps(&self, paper: &Paper, gap: TickGap) -> Vec<usize> {
+        (0..self.items.len())
+            .filter(|&i| self.tick_gap(paper, i) == Some(gap))
+            .collect()
+    }
+
+    /// A new copy started on a device where `earlier`, an unfinished copy of the same paper
+    /// under a close name, already ran: its time counts for this one, written on the copy as
+    /// time away from the window, and its declared extra time carries over. Retyping one's name
+    /// another way never gives the time back unseen.
+    pub fn take_time_from(&mut self, earlier: &Session) {
+        if self.submitted
+            || earlier.submitted
+            || earlier.paper_id != self.paper_id
+            || earlier.elapsed_seconds == 0
+        {
+            return;
+        }
+        let seconds = earlier.elapsed_seconds;
+        self.extension = earlier.extension;
+        self.focus_lost();
+        self.elapsed_seconds = self.elapsed_seconds.saturating_add(seconds);
+        self.focus_back(seconds);
+    }
+
     /// Ends the exam; later calls return the same copy.
     pub fn submit(&mut self) -> Submission {
         if !self.submitted {
@@ -281,6 +331,58 @@ impl Session {
         let status = TimeStatus::compute(paper, self, self.pace_alerted);
         self.pace_alerted = status.pace_alerted;
         status
+    }
+}
+
+/// Ticks that miss the count a multiple-answer question announces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickGap {
+    Fewer,
+    More,
+}
+
+/// True when two names typed for one paper are likely one student: the same name whatever the
+/// case, accents and spaces, one letter apart (missing, extra, changed, or two swapped), or the
+/// same words in another order ("Bernard Hugo").
+pub fn similar_names(a: &str, b: &str) -> bool {
+    let (a, b) = (name_key(a), name_key(b));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let words = |key: &str| {
+        let mut list: Vec<String> = key.split(' ').map(str::to_string).collect();
+        list.sort();
+        list
+    };
+    if words(&a) == words(&b) {
+        return true;
+    }
+    let squeeze = |key: &str| key.chars().filter(|c| *c != ' ').collect::<Vec<char>>();
+    at_most_one_edit(&squeeze(&a), &squeeze(&b))
+}
+
+/// One insertion, deletion, substitution or swap of neighbours at most.
+fn at_most_one_edit(a: &[char], b: &[char]) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let first = short
+        .iter()
+        .zip(long)
+        .position(|(x, y)| x != y)
+        .unwrap_or(short.len());
+    if short.len() == long.len() {
+        if first == short.len() {
+            return true;
+        }
+        let swapped = first + 1 < short.len()
+            && short[first] == long[first + 1]
+            && short[first + 1] == long[first]
+            && short[first + 2..] == long[first + 2..];
+        swapped || short[first + 1..] == long[first + 1..]
+    } else {
+        short[first..] == long[first + 1..]
     }
 }
 

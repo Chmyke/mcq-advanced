@@ -1,8 +1,8 @@
 //! Exam scenarios on fictional papers.
 
 use mcq_engine::{
-    Session, decode_session, encode_session, format_duration, name_key, normalize_name,
-    plain_letter,
+    Session, TickGap, decode_session, encode_session, format_duration, name_key, normalize_name,
+    plain_letter, similar_names,
 };
 use mcq_model::{AnswerOption, Block, LogKind, Paper, Question, Theme, TimeExtension};
 
@@ -492,4 +492,131 @@ fn autosave_keeps_the_reports_and_old_saves_resume_without_them() {
     assert!(resumed.items.iter().all(|i| !i.reported));
     assert!(resumed.items[1].flagged);
     assert_eq!(resumed.current, 1);
+}
+
+#[test]
+fn the_last_minute_is_told_apart_from_the_last_five() {
+    let (mut p, mut s) = ordered(2);
+    p.duration_minutes = 10;
+    s.tick(539);
+    let t = s.time_status(&p);
+    assert!(t.final_warning && !t.last_minute);
+    s.tick(1);
+    let t = s.time_status(&p);
+    assert!(t.final_warning && t.last_minute, "60 s left");
+    s.tick(60);
+    let t = s.time_status(&p);
+    assert!(
+        !t.last_minute && t.remaining_seconds == 0,
+        "time up is its own state"
+    );
+    // The limit counts the declared extra time: 13 min 20 s for a third more.
+    let (mut p, mut s) = ordered(2);
+    p.duration_minutes = 10;
+    assert!(s.set_extension(TimeExtension::Third));
+    s.tick(760);
+    let t = s.time_status(&p);
+    assert_eq!(
+        (t.limit_seconds, t.remaining_seconds, t.overtime_seconds),
+        (800, 40, 0)
+    );
+    assert!(t.last_minute);
+}
+
+#[test]
+fn an_announced_count_tells_short_and_long_ticks_apart() {
+    let (mut p, mut s) = ordered(2);
+    // q0 asks for two boxes.
+    assert_eq!(
+        s.tick_gap(&p, 0),
+        None,
+        "nothing ticked is unanswered, not short"
+    );
+    s.toggle(&p, "q0-o1");
+    assert_eq!(s.tick_gap(&p, 0), Some(TickGap::Fewer));
+    s.toggle(&p, "q0-o3");
+    assert_eq!(s.tick_gap(&p, 0), None);
+    s.toggle(&p, "q0-o4");
+    assert_eq!(s.tick_gap(&p, 0), Some(TickGap::More));
+    assert_eq!(s.tick_gaps(&p, TickGap::More), vec![0]);
+    assert!(s.tick_gaps(&p, TickGap::Fewer).is_empty());
+    s.next();
+    s.toggle(&p, "q1-o2");
+    assert_eq!(
+        s.tick_gap(&p, 1),
+        None,
+        "a single answer has no count to miss"
+    );
+    // A hidden count stays hidden.
+    p.show_answer_count = false;
+    assert_eq!(s.tick_gap(&p, 0), None);
+}
+
+#[test]
+fn close_names_are_one_slip_apart_or_the_same_words() {
+    assert!(
+        similar_names("Hugo Bernard", "Hugo Bernad"),
+        "a letter missing"
+    );
+    assert!(
+        similar_names("Hugo Bernard", "hugo  bernard"),
+        "case and spaces"
+    );
+    assert!(
+        similar_names("Inès Morel", "Ines Morle"),
+        "two letters swapped, accent dropped"
+    );
+    assert!(
+        similar_names("Hugo Bernard", "Hugo Bernart"),
+        "a letter changed"
+    );
+    assert!(
+        similar_names("Hugo Bernard", "Hugo Bernardd"),
+        "a letter added"
+    );
+    assert!(
+        similar_names("Hugo Bernard", "Bernard Hugo"),
+        "words swapped"
+    );
+    assert!(
+        similar_names("Hugo Bernard", "HugoBernard"),
+        "a space missing"
+    );
+    assert!(!similar_names("Hugo Bernard", "Hugo Bertrand"));
+    assert!(!similar_names("Emma Rousseau", "Yanis Haddou"));
+    assert!(!similar_names("", "A"));
+}
+
+#[test]
+fn a_new_copy_after_an_unfinished_one_keeps_its_time_on_record() {
+    let (mut p, mut earlier) = ordered(2);
+    p.duration_minutes = 10;
+    assert!(earlier.set_extension(TimeExtension::Third));
+    earlier.tick(250);
+    let mut fresh = Session::new(&p, ID, "Alex Exampl");
+    fresh.take_time_from(&earlier);
+    assert_eq!(
+        fresh.elapsed_seconds, 250,
+        "the time already used still counts"
+    );
+    assert_eq!(fresh.extension, TimeExtension::Third);
+    assert_eq!(
+        (fresh.focus_losses, fresh.seconds_away),
+        (1, 250),
+        "shown as time away"
+    );
+    let kinds: Vec<_> = fresh.log.iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, [LogKind::FocusLost, LogKind::FocusBack]);
+    assert!(
+        !fresh.set_extension(TimeExtension::Double),
+        "no new declaration after that"
+    );
+    // A handed-in copy, another paper or an untouched copy gives nothing.
+    let mut other = Session::new(&p, [9; 16], "Alex Exampl");
+    other.take_time_from(&earlier);
+    assert_eq!(other.elapsed_seconds, 0);
+    earlier.submit();
+    let mut late = Session::new(&p, ID, "Alex Exampl");
+    late.take_time_from(&earlier);
+    assert_eq!(late.elapsed_seconds, 0);
 }
