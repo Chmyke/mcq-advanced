@@ -277,6 +277,7 @@ fn a_doubtful_key_is_settled_in_one_click_and_undone_in_another() {
         file_name: "paper.mcqpack".into(),
         paper_id: synth::PAPER_ID,
         key: paper.clone(),
+        bytes: std::rc::Rc::from(Vec::new()),
     });
     correction.copies = copies;
     let view = |correction: &Correction| {

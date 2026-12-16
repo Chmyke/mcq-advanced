@@ -412,10 +412,12 @@ pub fn recover_code(
         _ => return Ok(Recovered::Absent),
     };
     let kek = primitives::derive_key(normal.as_bytes(), salt, header.kdf)?;
-    Ok(match primitives::open(&kek, wrap, &aad(&parsed.hash, label)) {
-        Ok(_) => Recovered::Code(code),
-        Err(_) => Recovered::Unknown,
-    })
+    Ok(
+        match primitives::open(&kek, wrap, &aad(&parsed.hash, label)) {
+            Ok(_) => Recovered::Code(code),
+            Err(_) => Recovered::Unknown,
+        },
+    )
 }
 
 fn key_from(bytes: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, Error> {

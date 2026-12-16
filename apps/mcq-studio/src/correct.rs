@@ -976,6 +976,7 @@ pub fn CorrectSpace(
     let state = correction.read();
     let report = state.report();
     let paper = state.package.as_ref().map(|p| p.key.clone());
+    let package_bytes = state.package.as_ref().map(|p| Rc::clone(&p.bytes));
     let refused: Vec<(String, &'static str)> = state
         .refused
         .iter()
@@ -1059,6 +1060,7 @@ pub fn CorrectSpace(
                 }
                 p { class: "muted", "{c.drop_hint}" }
                 if let Some(line) = package_line { p { strong { "{line}" } } }
+                if let Some(package) = package_bytes { crate::sheets::PackageCodes { package, identity, t } }
                 p { "{fill(c.copies_in, &[(\"n\", copies.to_string())])}" }
                 if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
                 if !refused.is_empty() {

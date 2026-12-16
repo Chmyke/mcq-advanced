@@ -73,7 +73,10 @@ pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
 /// HMAC-SHA256 (RFC 2104) of the concatenated `parts`, for a key of at most 64 bytes.
 pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     const BLOCK: usize = 64;
-    debug_assert!(key.len() <= BLOCK, "longer keys are hashed first; none here");
+    debug_assert!(
+        key.len() <= BLOCK,
+        "longer keys are hashed first; none here"
+    );
     let mut inner_pad = Zeroizing::new([0x36_u8; BLOCK]);
     let mut outer_pad = Zeroizing::new([0x5c_u8; BLOCK]);
     for (k, byte) in key.iter().take(BLOCK).enumerate() {

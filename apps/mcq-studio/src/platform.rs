@@ -6,7 +6,9 @@
 
 use dioxus::prelude::*;
 
-pub use mcq_player::platform::{browser_language, download, remember_dark, remembered_dark, rng};
+pub use mcq_player::platform::{
+    browser_language, download, file_name, remember_dark, remembered_dark, rng,
+};
 
 /// The name sent with text pasted outside any field, which may hold a paper. No file name holds
 /// a NUL character.
@@ -319,6 +321,46 @@ return i;
 /// Prints the page; the print stylesheet shows the room sheet only.
 pub fn print() {
     let _ = document::eval("window.print();");
+}
+
+/// Prints the sheet marked `data-sheet="<name>"` alone, however long, whatever else the page
+/// shows: a copy of it goes into a light-themed root that the print stylesheet keeps, and leaves
+/// once printed. The name goes to the script as a message, never spliced into it.
+pub fn print_sheet(name: &str) {
+    const SCRIPT: &str = r#"
+const name = await dioxus.recv();
+const source = [...document.querySelectorAll('[data-sheet]')].find((e) => e.dataset.sheet === name);
+if (!source) return false;
+document.querySelectorAll('.print-root').forEach((e) => e.remove());
+const root = document.createElement('div');
+root.className = 'app print-root';
+root.dataset.theme = 'light';
+const copy = source.cloneNode(true);
+copy.classList.remove('screen-hidden');
+root.append(copy);
+document.body.append(root);
+document.body.classList.add('printing');
+const done = () => { root.remove(); document.body.classList.remove('printing'); };
+window.addEventListener('afterprint', done, { once: true });
+window.print();
+return true;
+"#;
+    let eval = document::eval(SCRIPT);
+    let _ = eval.send(name.to_string());
+}
+
+/// Scrolls the element with this id into view, without animation when the system asks for
+/// reduced motion.
+pub fn scroll_into_view(id: &str) {
+    const SCRIPT: &str = r#"
+const id = await dioxus.recv();
+const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const e = document.getElementById(id);
+if (e) e.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+return true;
+"#;
+    let eval = document::eval(SCRIPT);
+    let _ = eval.send(id.to_string());
 }
 
 /// Waits for the next frame, so a "working" message shows before a long computation.

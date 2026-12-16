@@ -10,12 +10,10 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use mcq_crypto::{Identity, KdfParams, MIN_PASSPHRASE_CHARS};
 use mcq_player::b64;
+use mcq_player::icon::{Glyph, Icon, IconButton};
 
 use crate::platform;
-use crate::texts::Texts;
-
-/// The name of the identity file the Studio downloads.
-pub const IDENTITY_FILE: &str = "teacher.mcqid";
+use crate::texts::{Texts, fill};
 
 #[component]
 pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -> Element {
@@ -42,12 +40,12 @@ pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -
             h2 { "{t.identity}" }
             p { class: "muted", "{t.identity_hint}" }
             if let Some(fingerprint) = ready {
-                p { class: "notice", "{t.identity_ready} " strong { class: "mono", "{fingerprint}" } }
-                p { class: "muted small-text", "{t.fingerprint_hint}" }
+                p { class: "notice", Glyph { icon: Icon::Check } " {t.identity_ready} " strong { class: "mono", "{fingerprint}" } }
+                p { class: "muted small-text", Glyph { icon: Icon::Info } " {t.fingerprint_hint}" }
                 if let Some(file) = created_file() {
                     div { class: "notice warn",
                         p { "{t.identity_saved}" }
-                        button { onclick: move |_| platform::download(IDENTITY_FILE, &b64::encode(&file)), "{t.identity_download_again}" }
+                        button { onclick: move |_| platform::download(t.identity_file, &b64::encode(&file)), "{t.identity_download_again}" }
                     }
                 }
             } else {
@@ -79,6 +77,11 @@ pub fn IdentityForms(
     let mut error = use_signal(|| None::<&'static str>);
     // Kept in this browser after creating or unlocking it.
     let mut keep = use_signal(|| true);
+    // The passphrases show as typed, for whoever asks: nobody reads over a teacher's shoulder.
+    let visible = use_signal(|| false);
+    let field_type = if visible() { "text" } else { "password" };
+    let typed = new_phrase.read().trim().chars().count();
+    let long_enough = typed >= MIN_PASSPHRASE_CHARS;
 
     // Enter in the passphrase submits the form, as the button does.
     let unlock = move |e: FormEvent| {
@@ -117,7 +120,7 @@ pub fn IdentityForms(
                 error.set(Some(t.passphrases_differ));
                 return;
             }
-            if new_phrase().chars().count() < MIN_PASSPHRASE_CHARS {
+            if new_phrase().trim().chars().count() < MIN_PASSPHRASE_CHARS {
                 error.set(Some(t.passphrase_too_short));
                 return;
             }
@@ -126,7 +129,7 @@ pub fn IdentityForms(
             let mut rng = platform::rng();
             let created = Identity::generate(&mut rng);
             if let Ok(file) = created.lock(&new_phrase(), KdfParams::PASSPHRASE, &mut rng) {
-                platform::download(IDENTITY_FILE, &b64::encode(&file));
+                platform::download(t.identity_file, &b64::encode(&file));
                 if keep() {
                     platform::keep_identity(b64::encode(&file)).await;
                 }
@@ -163,8 +166,11 @@ pub fn IdentityForms(
                 if identity_file.read().is_some() {
                     form { class: "unlock", onsubmit: unlock,
                         label { r#for: "id-pass", "{t.passphrase}" }
-                        input { id: "id-pass", r#type: "password", autocomplete: "current-password", value: "{passphrase}",
-                            oninput: move |e| passphrase.set(e.value()) }
+                        div { class: "pass-row",
+                            input { id: "id-pass", r#type: "{field_type}", autocomplete: "current-password", value: "{passphrase}",
+                                oninput: move |e| passphrase.set(e.value()) }
+                            {eye(visible, t)}
+                        }
                         button { r#type: "submit", class: "primary", disabled: busy(), "{t.unlock}" }
                     }
                 }
@@ -188,10 +194,18 @@ pub fn IdentityForms(
                     }
                     form { class: "create", onsubmit: create,
                         label { r#for: "new-pass", "{t.new_passphrase}" }
-                        input { id: "new-pass", r#type: "password", autocomplete: "new-password", value: "{new_phrase}",
-                            oninput: move |e| new_phrase.set(e.value()) }
+                        div { class: "pass-row",
+                            input { id: "new-pass", r#type: "{field_type}", autocomplete: "new-password", value: "{new_phrase}",
+                                "aria-describedby": "pass-count",
+                                oninput: move |e| new_phrase.set(e.value()) }
+                            {eye(visible, t)}
+                        }
+                        p { id: "pass-count", class: if long_enough { "pass-count ok-note" } else { "pass-count muted" },
+                            if long_enough { Glyph { icon: Icon::Check } " " }
+                            {fill(t.passphrase_count, &[("n", typed.to_string()), ("min", MIN_PASSPHRASE_CHARS.to_string())])}
+                        }
                         label { r#for: "new-pass-2", "{t.confirm_passphrase}" }
-                        input { id: "new-pass-2", r#type: "password", autocomplete: "new-password", value: "{new_phrase_again}",
+                        input { id: "new-pass-2", r#type: "{field_type}", autocomplete: "new-password", value: "{new_phrase_again}",
                             oninput: move |e| new_phrase_again.set(e.value()) }
                         button { r#type: "submit", disabled: busy(), "{t.create_and_download}" }
                     }
@@ -212,5 +226,19 @@ pub fn IdentityForms(
         }
         if busy() { p { class: "muted", role: "status", "{t.working}" } }
         if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+    }
+}
+
+/// The eye that shows or hides the passphrases as typed.
+fn eye(mut visible: Signal<bool>, t: &'static Texts) -> Element {
+    let label = if visible() {
+        t.hide_passphrase
+    } else {
+        t.show_passphrase
+    };
+    rsx! {
+        IconButton { r#type: "button", class: "eye", icon: Icon::Eye, label, shown: true,
+            aria_pressed: if visible() { "true" } else { "false" },
+            onclick: move |_| visible.toggle() }
     }
 }

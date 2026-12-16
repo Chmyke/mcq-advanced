@@ -567,17 +567,11 @@ fn the_printed_paper_shuffles_options_once_and_its_key_follows() {
     let sheet = handout::sheet(&paper);
     assert_eq!(sheet, handout::sheet(&paper), "the same order every time");
     assert_eq!(sheet.len(), 12);
-    let firsts = sheet
-        .iter()
-        .filter(|q| q.correct_letters() == "A")
-        .count();
+    let firsts = sheet.iter().filter(|q| q.correct_letters() == "A").count();
     assert!(firsts < 6, "the right answer stays first in {firsts} of 12");
     for q in &sheet {
         let at = q.options.iter().position(|o| o.is_correct).expect("right");
-        assert_eq!(
-            q.correct_letters(),
-            char::from(b'A' + at as u8).to_string()
-        );
+        assert_eq!(q.correct_letters(), char::from(b'A' + at as u8).to_string());
         let mut ids: Vec<&str> = q.options.iter().map(|o| o.id.as_str()).collect();
         ids.sort_unstable();
         let mut source: Vec<&str> = q.question.options.iter().map(|o| o.id.as_str()).collect();

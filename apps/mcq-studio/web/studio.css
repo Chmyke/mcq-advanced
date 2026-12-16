@@ -114,8 +114,51 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
 .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .result .big { font-size: 1.4em; }
-.room-sheet h1 { margin-bottom: .8rem; }
-.room-sheet .facts dt { text-transform: none; }
+.room-sheet h1, .teacher-sheet h1 { margin: 0; }
+/* A package's mode, the same pill everywhere: exam in amber with a lock, practice in blue with a book. */
+.mode-badge { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 700; letter-spacing: .06em; padding: .15rem .6rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.mode-badge .glyph { width: 1em; height: 1em; }
+.mode-badge.exam { color: var(--warn); background: var(--warn-bg); }
+.mode-badge.practice { color: var(--accent); background: var(--accent-soft); }
+.sheet-head, .result-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; margin-bottom: .8rem; }
+.result-head p { margin: 0; }
+.result .actions { margin: .8rem 0 1.2rem; }
+.sheet-warning { font-weight: 600; }
+.sheet-warning .glyph, .publish p > .glyph, .publish h2 > .glyph, .publish label > .glyph, .notice > .glyph, .package-codes .glyph, .pass-count .glyph { width: 1.1em; height: 1.1em; vertical-align: -.2em; }
+.publish label.check > .glyph { margin-right: .3rem; }
+/* Codes read on a board: a slashed zero never passes for an O. */
+.code-value { font-variant-numeric: slashed-zero; }
+/* A secret to note, apart from the validator's warnings. */
+.notice.secret { background: var(--surface); border: 2px solid var(--warn); }
+.notice.secret p { margin: .4rem 0 0; }
+.result.stale > :not(.notice) { opacity: .45; }
+.publish-findings ul { margin: .3rem 0 .6rem; padding-left: 1.2em; }
+.publish-findings li { margin: .2rem 0; }
+.publish-findings > p .glyph { color: var(--part); }
+.publish-recap { font-weight: 600; }
+.package-codes { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .4rem 0; }
+.end-code-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.pass-row { display: flex; gap: .4rem; align-items: stretch; }
+.pass-row input { flex: 1 1 auto; min-width: 0; }
+.pass-count { margin: .2rem 0 .5rem; font-size: .9em; }
+/* The Export menu: each format says what it is for, and warns when it holds the answers. */
+.menu-list button.export-item { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; text-align: left; max-width: 26rem; white-space: normal; }
+.export-label { font-weight: 600; }
+.export-help { color: var(--muted); font-size: .88em; }
+.export-warn { color: var(--warn); font-size: .88em; }
+.export-warn .glyph { width: 1em; height: 1em; vertical-align: -.15em; }
+/* The paper to print and its answer key. */
+.paper-sheet .paper-name { border-bottom: 1px solid var(--border); padding-bottom: 1.4rem; }
+.paper-sheet .paper-rules { font-style: italic; }
+.paper-theme { margin: 1.2rem 0 .4rem; }
+.paper-question { break-inside: avoid; margin: 1rem 0; }
+.paper-question .question-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.paper-options { list-style: none; padding: 0; margin: .5rem 0 0; }
+.paper-options li { display: flex; gap: .5rem; align-items: baseline; margin: .25rem 0; }
+.paper-options .box { flex: none; width: .9em; height: .9em; border: 1.5px solid var(--text); border-radius: 2px; transform: translateY(.1em); }
+.paper-options .key { font-weight: 700; }
+.paper-key table { max-width: 20rem; }
+.room-sheet .facts dt, .teacher-sheet .facts dt { text-transform: none; }
 .room-sheet dd.big { font-size: 2em; letter-spacing: .08em; }
 
 /* Correct. */
@@ -176,7 +219,15 @@ details.advanced > summary { cursor: pointer; color: var(--muted); }
   .printable, .printable * { visibility: visible; color: #000 !important; }
   .printable { position: absolute; left: 0; top: 0; width: 100%; border: none; background: #fff !important; font-size: 12pt; }
   .printable .code, .printable .rule { background: #f2f2f2 !important; }
+  /* One sheet printed alone (`platform::print_sheet`): its copy, light, flowing over pages. */
+  body.printing > :not(.print-root) { display: none !important; }
+  .print-root, .print-root * { visibility: visible !important; }
+  .print-root { min-height: 0; background: #fff; }
+  .print-root > .card { position: static; border: none; margin: 0; padding: 0; background: #fff !important; }
+  .print-root .paper-sheet { font-size: 11pt; }
 }
+/* The teacher sheet holds every code: printed, never shown. */
+@media screen { .screen-hidden, .print-root { display: none !important; } }
 
 /* A copy's timeline: the strip spans the exam, each moment a mark. */
 .row-actions { display: flex; gap: .35rem; flex-wrap: wrap; }

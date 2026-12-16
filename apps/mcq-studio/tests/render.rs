@@ -7,7 +7,7 @@ use mcq_edit::Project;
 use mcq_publish::{Published, RoomSheet};
 use mcq_studio::state::{Space, Studio};
 use mcq_studio::texts::{EN, FR};
-use mcq_studio::{editor, publish, settings};
+use mcq_studio::{editor, publish, settings, sheets};
 
 const SAMPLE: &str = include_str!("../../../crates/mcq-format/tests/fixtures/sample.qcm.md");
 
@@ -45,11 +45,14 @@ fn Harness() -> Element {
     let dark = use_signal(|| true);
     let identity = use_signal(|| None);
     let done = use_signal(|| None);
+    let publishing = use_signal(publish::Publishing::default);
     let space = studio.read().space;
     match space {
         Space::Write => editor::write_space(studio, &EN, recording, notice, phone, dark, None),
         Space::Settings => settings::settings_space(studio, &FR),
-        Space::Publish => rsx! { publish::PublishSpace { studio, identity, done, t: &FR } },
+        Space::Publish => {
+            rsx! { publish::PublishSpace { studio, identity, done, publishing, t: &FR } }
+        }
         Space::Correct => rsx! {},
     }
 }
@@ -189,7 +192,7 @@ fn a_paper_without_opening_code_asks_only_for_the_name() {
         },
     );
     let mut dom =
-        VirtualDom::new_with_props(|sheet: RoomSheet| publish::room_sheet(&sheet, &FR), sheet);
+        VirtualDom::new_with_props(|sheet: RoomSheet| sheets::room_sheet(&sheet, &FR), sheet);
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);
     assert!(html.contains(FR.sheet_name_only), "{html}");
@@ -217,7 +220,7 @@ fn the_room_sheet_shows_the_opening_code_and_never_the_end_code() {
         },
     );
     let mut dom =
-        VirtualDom::new_with_props(|sheet: RoomSheet| publish::room_sheet(&sheet, &FR), sheet);
+        VirtualDom::new_with_props(|sheet: RoomSheet| sheets::room_sheet(&sheet, &FR), sheet);
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);
     assert!(html.contains("AAAA-BBBB-CCCC"), "{html}");

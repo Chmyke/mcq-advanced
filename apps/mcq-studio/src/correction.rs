@@ -1,6 +1,8 @@
 //! The Correct space's state, without any screen: the package and its answer key, the copies
 //! opened with the teacher's identity, files waiting for that identity, and files refused.
 
+use std::rc::Rc;
+
 use mcq_analysis::sheet::{RevisionSheet, revision_sheet};
 use mcq_analysis::timeline::{Timeline, timeline};
 use mcq_analysis::{Adjustment, Copy, Report, analyse_with};
@@ -14,6 +16,8 @@ pub struct Package {
     pub file_name: String,
     pub paper_id: [u8; 16],
     pub key: Paper,
+    /// The package itself, shared: its mode and end code are read from it on demand.
+    pub bytes: Rc<[u8]>,
 }
 
 /// The last package published from this browser, kept so that Correct opens on it without asking
@@ -138,6 +142,7 @@ impl Correction {
                         file_name: name.to_string(),
                         paper_id: header.paper_id,
                         key,
+                        bytes: Rc::from(bytes),
                     });
                 }
                 Err(e) => self.refused.push((name.to_string(), refusal(e))),

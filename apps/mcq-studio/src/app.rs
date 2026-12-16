@@ -16,7 +16,7 @@ use crate::correction::{Correction, is_correction_file};
 use crate::demo::{self, Tour};
 use crate::editor::write_space;
 use crate::platform::{self, DROP_AND_PASTE_SCRIPT};
-use crate::publish::{Done, PublishSpace};
+use crate::publish::{Done, PublishSpace, Publishing};
 use crate::settings::settings_space;
 use crate::state::{Space, Studio};
 use crate::texts::{Lang, texts};
@@ -40,6 +40,7 @@ pub fn App() -> Element {
     let preview_dark = use_signal(|| true);
     let identity = use_signal(|| None::<Rc<Identity>>);
     let done = use_signal(|| None::<Rc<Done>>);
+    let publishing = use_signal(Publishing::default);
     let mut correction = use_signal(Correction::default);
     let tour = use_signal(|| false);
     // Shown over a blank draft until the teacher picks a way to start.
@@ -220,10 +221,10 @@ pub fn App() -> Element {
                             },
                         }
                         IconMenu { icon: Icon::Download, label: t.export, tip: t.tip_export, shown: true,
-                            button { onclick: move |_| actions::export_qcmz(studio), "{t.export_qcmz}" }
-                            button { onclick: move |_| actions::export_source(studio), "{t.export_source}" }
-                            button { onclick: move |_| actions::export_student(studio), "{t.export_student}" }
-                            button { onclick: move |_| actions::export_moodle(studio, notice, t), "{t.export_moodle}" }
+                            {actions::export_item(t.export_qcmz, t.export_qcmz_help, Some(t.export_has_answers), move |_| actions::export_qcmz(studio, notice, t))}
+                            {actions::export_item(t.export_source, t.export_source_help, Some(t.export_has_answers), move |_| actions::export_source(studio, notice, t))}
+                            {actions::export_item(t.export_student, t.export_student_help, None, move |_| actions::show_paper_to_print(studio, publishing, notice))}
+                            {actions::export_item(t.export_moodle, t.export_moodle_help, Some(t.export_has_answers), move |_| actions::export_moodle(studio, notice, t))}
                         }
                         // Always within reach, unlike the welcome screen that offers the prompt first.
                         IconMenu { icon: Icon::Help, label: t.help, tip: t.tip_help, shown: true,
@@ -255,7 +256,7 @@ pub fn App() -> Element {
                     match space {
                         Space::Write => write_space(studio, t, recording, notice, phone, preview_dark, class.read().as_ref()),
                         Space::Settings => settings_space(studio, t),
-                        Space::Publish => rsx! { PublishSpace { studio, identity, done, t } },
+                        Space::Publish => rsx! { PublishSpace { studio, identity, done, publishing, t } },
                         Space::Correct => rsx! { CorrectSpace { correction, identity, done, lang: lang(), t } },
                     }
                 }

@@ -574,7 +574,10 @@ fn derived_exam(label: &str, end_code: bool) -> (Identity, Vec<u8>, String, Stri
         &media(),
         &PublishOptions {
             paper_id: Some(paper_id),
-            ..options(Opening::Code(code.clone()), end_code.then_some(end.as_str()))
+            ..options(
+                Opening::Code(code.clone()),
+                end_code.then_some(end.as_str()),
+            )
         },
         &mut rng,
     )

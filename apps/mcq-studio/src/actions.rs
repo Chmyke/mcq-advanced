@@ -2,13 +2,15 @@
 //! papers.
 
 use dioxus::prelude::*;
-use mcq_convert::{ImportOptions, Source, handout, moodle};
+use mcq_convert::{ImportOptions, Source, moodle};
 use mcq_edit::{Project, qcmz};
 use mcq_model::{Location, Severity};
 use mcq_player::b64;
+use mcq_player::icon::{Glyph, Icon};
 
 use crate::platform::{self, RECORD_SCRIPT, STOP_RECORDING_SCRIPT};
-use crate::state::Studio;
+use crate::publish::Publishing;
+use crate::state::{Space, Studio};
 use crate::texts::{Lang, Texts};
 
 pub fn add_media(
@@ -309,27 +311,58 @@ pub async fn open_pasted(
     }
 }
 
-pub fn export_qcmz(studio: Signal<Studio>) {
-    let s = studio.read();
-    if let Ok(bytes) = qcmz::export(&s.project) {
-        let name = format!("{}.qcmz", qcmz::file_stem(&s.project));
-        platform::download(&name, &b64::encode(&bytes));
+/// An entry of the Export menu: what the file is, what it is for, and a warning when it holds
+/// the answers.
+pub fn export_item(
+    label: &'static str,
+    help: &'static str,
+    answers: Option<&'static str>,
+    onclick: impl FnMut(MouseEvent) + 'static,
+) -> Element {
+    rsx! {
+        button { class: "export-item", onclick,
+            span { class: "export-label", "{label}" }
+            span { class: "export-help", "{help}" }
+            if let Some(warning) = answers {
+                span { class: "export-warn", Glyph { icon: Icon::Warning } " {warning}" }
+            }
+        }
     }
 }
 
-pub fn export_source(studio: Signal<Studio>) {
-    let s = studio.read();
-    let name = format!("{}.qcm.md", qcmz::file_stem(&s.project));
-    platform::download(&name, &b64::encode(s.project.source().as_bytes()));
+/// Downloads a file and says so in the notice, replacing whatever it said before.
+fn download_said(mut notice: Signal<Option<String>>, t: &'static Texts, name: &str, bytes: &[u8]) {
+    platform::download(name, &b64::encode(bytes));
+    notice.set(Some(crate::texts::fill(
+        t.file_downloaded,
+        &[("file", platform::file_name(name))],
+    )));
 }
 
-/// The paper as a Markdown handout without answers, explanations, rules or notes, to print or
-/// hand out.
-pub fn export_student(studio: Signal<Studio>) {
+pub fn export_qcmz(studio: Signal<Studio>, notice: Signal<Option<String>>, t: &'static Texts) {
     let s = studio.read();
-    let text = handout::handout(&s.project.paper);
-    let name = format!("{}-handout.md", qcmz::file_stem(&s.project));
-    platform::download(&name, &b64::encode(text.as_bytes()));
+    if let Ok(bytes) = qcmz::export(&s.project) {
+        let name = format!("{}.qcmz", qcmz::file_stem(&s.project));
+        download_said(notice, t, &name, &bytes);
+    }
+}
+
+pub fn export_source(studio: Signal<Studio>, notice: Signal<Option<String>>, t: &'static Texts) {
+    let s = studio.read();
+    let name = format!("{}.qcm.md", qcmz::file_stem(&s.project));
+    download_said(notice, t, &name, s.project.source().as_bytes());
+}
+
+/// The paper to print: a page of the Publish space, with its answer key, rather than a file.
+pub fn show_paper_to_print(
+    mut studio: Signal<Studio>,
+    mut publishing: Signal<Publishing>,
+    mut notice: Signal<Option<String>>,
+) {
+    notice.set(None);
+    publishing.write().paper_shown = true;
+    studio.write().space = Space::Publish;
+    platform::scroll_into_view("paper-to-print");
 }
 
 /// A Moodle XML question bank; what a bank cannot hold is said in the notice.
@@ -349,8 +382,13 @@ pub fn export_moodle(
     let exported = moodle::export(&s.project, &code);
     let name = format!("{}.xml", qcmz::file_stem(&s.project));
     platform::download(&name, &b64::encode(exported.xml.as_bytes()));
-    let said: Vec<String> = exported.issues.iter().map(|i| t.issue(i)).collect();
-    if !said.is_empty() {
-        notice.set(Some(said.join(" ")));
-    }
+    let mut said = vec![crate::texts::fill(
+        t.moodle_downloaded,
+        &[
+            ("file", platform::file_name(&name)),
+            ("n", s.project.paper.questions.len().to_string()),
+        ],
+    )];
+    said.extend(exported.issues.iter().map(|i| t.issue(i)));
+    notice.set(Some(said.join(" ")));
 }
