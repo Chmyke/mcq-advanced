@@ -43,7 +43,7 @@ async function studio(page, base, send) {
   const boxes = "document.querySelectorAll('.answers input[type=radio], .answers input[type=checkbox]')";
   // Question 1, single answer: A. Question 2, several answers: A and B.
   await page.click(`${boxes}[0]`, 'answer A of question 1');
-  await page.click("document.querySelector('.theme-head button')", 'the add-question button');
+  await page.click("document.querySelector('.theme-head .add-question')", 'the add-question button');
   await page.waitFor("document.querySelectorAll('.q-item').length === 2", 'question 2');
   await page.click("document.querySelectorAll('.kinds button')[1]", 'the several-answers kind');
   await page.click(`${boxes}[0]`, 'answer A of question 2');

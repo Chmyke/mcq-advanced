@@ -3,15 +3,20 @@
 //! preview under it.
 
 use dioxus::prelude::*;
-use mcq_edit::ops::{self, IdError, Kind};
+use mcq_edit::ops::{IdError, Kind};
 use mcq_model::{Block, Issue, Level, MediaKind, Paper, Question, Severity};
-use mcq_player::icon::{Icon, IconButton, IconFile};
+use mcq_player::icon::{Glyph, Icon, IconButton, IconFile, IconMenu};
 use mcq_player::markdown;
 
 use crate::class_stats::{self, ClassResults};
-use crate::state::{self, Studio};
+use crate::preview::PreviewState;
+use crate::state::{self, FORMULA_PALETTE, Field, Space, Studio, Tone};
 use crate::texts::{Lang, Texts, fill};
 use crate::{actions, preview};
+
+/// The value of the theme menu's last entry, which creates a theme. Not a valid theme id: ids
+/// never start with a dash.
+const NEW_THEME: &str = "-new-theme";
 
 /// Where every check is listed, for the validator's links that have no guide section.
 pub const RULES_GUIDE: &str = "https://github.com/Chmyke/mcq-advanced/blob/main/docs/lint-rules.md";
@@ -91,48 +96,91 @@ fn level_number(level: Level) -> u32 {
     }
 }
 
-fn severity_label(severity: Severity, t: &Texts) -> (&'static str, &'static str) {
-    match severity {
-        Severity::Error => ("error", t.severity_error),
-        Severity::Warning => ("warning", t.severity_warning),
-        Severity::Info => ("info", t.severity_info),
+/// How a finding is drawn: its class, its word and its icon. Advice is told apart from warnings
+/// by colour, word and shape, so a question to enrich never reads as a question at fault.
+fn tone_look(tone: Tone, t: &Texts) -> (&'static str, &'static str, Icon) {
+    match tone {
+        Tone::Error => ("error", t.severity_error, Icon::Close),
+        Tone::Warning => ("warning", t.severity_warning, Icon::Warning),
+        Tone::Advice => ("advice", t.severity_advice, Icon::Info),
+        Tone::Info => ("info", t.severity_info, Icon::Info),
     }
 }
 
+/// Where the setting that announces the number of right answers lives (Settings, Exam).
+pub const ANSWER_COUNT_FIELD: &str = "p-answer-count";
+
+/// One finding as the list shows it.
+struct IssueRow {
+    place: String,
+    class: &'static str,
+    label: &'static str,
+    icon: Icon,
+    code: &'static str,
+    message: String,
+    link: String,
+    /// The finding is about several right answers: the setting is one click away.
+    answer_count: bool,
+}
+
 /// The validator's findings; `places` names where each one is, for the findings about the
-/// whole paper.
-pub fn issue_list(issues: &[&Issue], t: &'static Texts, places: Option<&Paper>) -> Element {
+/// whole paper. With the Studio, a finding about a setting offers to open it.
+pub fn issue_list(
+    issues: &[&Issue],
+    t: &'static Texts,
+    places: Option<&Paper>,
+    studio: Option<Signal<Studio>>,
+) -> Element {
     if issues.is_empty() {
         return rsx! { p { class: "ok-note", "{t.no_issue}" } };
     }
-    let rows: Vec<(
-        String,
-        &'static str,
-        &'static str,
-        &'static str,
-        String,
-        String,
-    )> = issues
+    let rows: Vec<IssueRow> = issues
         .iter()
         .map(|issue| {
-            let (class, label) = severity_label(issue.severity, t);
-            let place = places.map_or(String::new(), |paper| t.place(&issue.location, paper));
-            let link = rule_link(issue.code, t.lang);
-            (place, class, label, issue.code, t.form_issue(issue), link)
+            let (class, label, icon) = tone_look(state::tone(issue), t);
+            IssueRow {
+                place: places.map_or(String::new(), |paper| t.place(&issue.location, paper)),
+                class,
+                label,
+                icon,
+                code: issue.code,
+                message: t.form_issue(issue),
+                link: rule_link(issue.code, t.lang),
+                answer_count: studio.is_some() && issue.code == "MULTIPLE_CORRECT_OPTIONS",
+            }
         })
         .collect();
     rsx! {
         ul { class: "issues",
-            for (k, (place, class, label, code, message, link)) in rows.into_iter().enumerate() {
-                li { key: "{k}", class: "issue {class}",
-                    span { class: "issue-level", "{label}" }
-                    span { "{place}{message} " }
+            for (k, row) in rows.into_iter().enumerate() {
+                li { key: "{k}", class: "issue {row.class}",
+                    span { class: "issue-level", Glyph { icon: row.icon } "{row.label}" }
+                    span { "{row.place}{row.message} " }
                     // The code is for whoever helps the teacher: in the tip, not in the sentence.
-                    a { class: "issue-code", href: "{link}", target: "_blank", rel: "noopener", title: "{code}", "{t.why}" }
+                    a { class: "issue-code", href: "{row.link}", target: "_blank", rel: "noopener", title: "{row.code}", "{t.why}" }
+                    if let Some(mut studio) = studio.filter(|_| row.answer_count) {
+                        button { class: "link issue-setting",
+                            onclick: move |_| {
+                                studio.write().space = Space::Settings;
+                                focus_field(ANSWER_COUNT_FIELD);
+                            },
+                            "{t.answer_count_link}"
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// Puts the keyboard on a field once the screen holding it is drawn, and scrolls it into view.
+pub fn focus_field(id: &'static str) {
+    let eval = document::eval(
+        "const id = await dioxus.recv(); \
+         setTimeout(() => { const el = document.getElementById(id); \
+         if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50);",
+    );
+    let _ = eval.send(id);
 }
 
 pub fn write_space(
@@ -140,8 +188,7 @@ pub fn write_space(
     t: &'static Texts,
     recording: Signal<bool>,
     notice: Signal<Option<String>>,
-    phone: Signal<bool>,
-    dark: Signal<bool>,
+    preview: PreviewState,
     class: Option<&ClassResults>,
 ) -> Element {
     let s = studio.read();
@@ -151,7 +198,7 @@ pub fn write_space(
             {question_list(studio, &s, &issues, t)}
             div { class: "workspace",
                 match s.selected_question() {
-                    Some(question) => question_editor(studio, &s, question, &issues, t, recording, notice, phone, dark, class),
+                    Some(question) => question_editor(studio, &s, question, &issues, t, recording, notice, preview, class),
                     None => rsx! { p { class: "card muted", "{t.empty_paper}" } },
                 }
             }
@@ -217,6 +264,12 @@ fn question_list(
         })
         .collect();
     let over = s.drag.as_ref().and_then(|d| d.over.clone());
+    let renaming = s.renaming_theme.clone();
+    let legend = [
+        ("dot ok", t.state_ok),
+        ("dot warning", t.state_warning),
+        ("dot error", t.state_error),
+    ];
     rsx! {
         nav { class: "question-list", "aria-label": "{t.questions}",
             for (theme_id, title, items) in groups {
@@ -242,20 +295,40 @@ fn question_list(
                         }
                     },
                     div { class: "theme-head",
-                        h2 { "{title}" }
+                        if renaming.as_deref() == Some(theme_id.as_str()) {
+                            ThemeName { key: "{theme_id}", studio, theme_id: theme_id.clone(), title: title.clone(), label: t.theme_title }
+                        } else {
+                            h2 {
+                                title: if theme_id.is_empty() { "" } else { t.tip_rename_theme },
+                                ondoubleclick: {
+                                    let theme_id = theme_id.clone();
+                                    move |_| if !theme_id.is_empty() { studio.write().renaming_theme = Some(theme_id.clone()) }
+                                },
+                                "{title}"
+                            }
+                        }
+                        if !theme_id.is_empty() && renaming.as_deref() != Some(theme_id.as_str()) {
+                            IconButton {
+                                icon: Icon::Pen, label: t.rename_theme, tip: t.tip_rename_theme,
+                                onclick: {
+                                    let theme_id = theme_id.clone();
+                                    move |_| studio.write().renaming_theme = Some(theme_id.clone())
+                                },
+                            }
+                        }
                         // A theme emptied by moving its questions away goes where it is seen.
                         if !theme_id.is_empty() && items.is_empty() {
                             IconButton {
                                 icon: Icon::Trash, label: t.delete, tip: t.remove_theme,
                                 onclick: {
                                     let theme_id = theme_id.clone();
-                                    move |_| studio.write().edit_paper(|p| { ops::remove_theme(p, &theme_id); })
+                                    move |_| studio.write().remove_theme(&theme_id)
                                 },
                             }
                         }
                         if !theme_id.is_empty() {
                             IconButton {
-                                icon: Icon::Plus, label: t.add_question, tip: t.tip_add_question,
+                                class: "add-question labelled", icon: Icon::Plus, label: t.add_question, tip: t.tip_add_question, shown: true,
                                 onclick: {
                                     let theme_id = theme_id.clone();
                                     move |_| {
@@ -313,6 +386,32 @@ fn question_list(
                     }
                 }
             }
+            // What the shapes mean, once, under the list; the advice never marks a question.
+            ul { class: "list-legend", "aria-label": "{t.list_legend}",
+                for (class, label) in legend {
+                    li { key: "{class}", span { class: "{class}", "aria-hidden": "true" } "{label}" }
+                }
+            }
+        }
+    }
+}
+
+/// A theme's name being edited in place in the list: typed changes apply at once, Enter or
+/// leaving the field ends the edit.
+#[component]
+fn ThemeName(
+    mut studio: Signal<Studio>,
+    theme_id: String,
+    title: String,
+    label: &'static str,
+) -> Element {
+    rsx! {
+        input {
+            class: "theme-name", r#type: "text", value: "{title}", "aria-label": "{label}",
+            onmounted: move |e: MountedEvent| async move { let _ = e.set_focus(true).await; },
+            oninput: move |e: FormEvent| studio.write().rename_theme(&theme_id, &e.value()),
+            onkeydown: move |e: KeyboardEvent| if matches!(e.key(), Key::Enter | Key::Escape) { studio.write().renaming_theme = None },
+            onblur: move |_| studio.write().renaming_theme = None,
         }
     }
 }
@@ -328,6 +427,56 @@ fn to_top() {
     let _ = document::eval("setTimeout(() => window.scrollTo(0, 0), 0);");
 }
 
+/// The label of a field the student reads in the correction, with that said on it for good.
+fn student_label(field: &str, name: &str, t: &Texts) -> Element {
+    rsx! {
+        div { class: "field-label",
+            label { r#for: "{field}", "{name}" }
+            span { class: "pill seen", Glyph { icon: Icon::Eye } "{t.student_sees}" }
+        }
+    }
+}
+
+/// The label of a field no student ever sees.
+pub fn private_label(field: &str, name: &str, t: &Texts) -> Element {
+    rsx! {
+        div { class: "field-label",
+            label { r#for: "{field}", "{name}" }
+            span { class: "pill private", Glyph { icon: Icon::Lock } "{t.private}" }
+        }
+    }
+}
+
+/// The field the caret was last in, as the page recorded it on leaving it (`KEYS_SCRIPT`):
+/// its question, its `data-field` name and the selection, in UTF-16 units.
+const LAST_FIELD: &str = "const f = window.mcqLastField; \
+     return f ? [f.question, f.field, f.start, f.end] : null;";
+
+/// Inserts a formula of the palette where the caret was in the open question, then puts the
+/// caret back after it. Without such a field, the formula ends the statement.
+async fn insert_from_palette(mut studio: Signal<Studio>, id: String, latex: &'static str) {
+    let last = document::eval(LAST_FIELD)
+        .join::<Option<(String, String, usize, usize)>>()
+        .await
+        .ok()
+        .flatten();
+    let target = last.and_then(|(question, field, start, end)| {
+        (question == id)
+            .then(|| Field::parse(&field))
+            .flatten()
+            .map(|field| (field, start, end))
+    });
+    let caret = studio.write().insert_formula(&id, target, latex);
+    if let (Some((field, _, _)), Some(caret)) = (target, caret) {
+        let eval = document::eval(
+            "const [field, caret] = await dioxus.recv(); \
+             setTimeout(() => { const el = document.querySelector(`[data-field=\"${CSS.escape(field)}\"]`); \
+             if (el) { el.focus(); el.setSelectionRange(caret, caret); } }, 30);",
+        );
+        let _ = eval.send((field.name(), caret));
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // WHY: one screen of one question; grouping would only rename.
 fn question_editor(
     mut studio: Signal<Studio>,
@@ -337,8 +486,7 @@ fn question_editor(
     t: &'static Texts,
     recording: Signal<bool>,
     notice: Signal<Option<String>>,
-    phone: Signal<bool>,
-    dark: Signal<bool>,
+    preview: PreviewState,
     class: Option<&ClassResults>,
 ) -> Element {
     let paper = &s.project.paper;
@@ -359,20 +507,24 @@ fn question_editor(
     } else {
         String::new()
     };
+    // The time the level gives, shown where an empty field would leave it to guess.
+    let level_seconds = question.level.default_seconds();
+    let seconds_auto = fill(t.seconds_auto, &[("s", level_seconds.to_string())]);
     let kinds = [
         (Kind::Single, t.kind_single),
         (Kind::Multiple, t.kind_multiple),
         (Kind::TrueFalse, t.kind_true_false),
     ];
-    let preview = preview::question_preview(s, question, index, t, phone, dark);
+    let preview = preview::question_preview(s, question, index, t, preview);
     let results = class.and_then(|c| class_stats::for_question(c, question));
+    let qid = id.clone();
     rsx! {
         article { class: "editor card", "aria-labelledby": "editor-title",
             header { class: "editor-head",
                 h1 { id: "editor-title", "{t.question} {index + 1}" }
                 div { class: "editor-actions",
-                    IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_question_up, onclick: { let id = id.clone(); move |_| { studio.write().edit_paper(|p| { ops::move_question(p, &id, true); }); } } }
-                    IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_question_down, onclick: { let id = id.clone(); move |_| { studio.write().edit_paper(|p| { ops::move_question(p, &id, false); }); } } }
+                    IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_question_up, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, true) } }
+                    IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_question_down, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, false) } }
                     IconButton { icon: Icon::Copy, label: t.duplicate, tip: t.tip_duplicate, onclick: { let id = id.clone(); move |_| studio.write().duplicate_question(&id) } }
                     IconButton { class: "danger", icon: Icon::Trash, label: t.delete, tip: t.tip_delete, onclick: { let id = id.clone(); move |_| studio.write().remove_question(&id) } }
                 }
@@ -382,16 +534,24 @@ fn question_editor(
                     label { r#for: "q-theme", "{t.theme}" }
                     select {
                         id: "q-theme",
-                        onchange: { let id = id.clone(); move |e: FormEvent| { studio.write().edit_paper(|p| { ops::set_question_theme(p, &id, &e.value()); }); } },
+                        onchange: { let id = id.clone(); move |e: FormEvent| {
+                            let value = e.value();
+                            if value == NEW_THEME {
+                                studio.write().new_theme_for(&id, t.new_theme);
+                            } else {
+                                studio.write().set_question_theme(&id, &value);
+                            }
+                        } },
                         for (theme_id, title) in themes {
                             option { key: "{theme_id}", value: "{theme_id}", selected: theme_id == question.theme_id, "{title}" }
                         }
+                        option { key: "{NEW_THEME}", value: NEW_THEME, "{t.new_theme_option}" }
                     }
                 }
                 div { class: "field",
                     label { r#for: "q-level", title: "{t.level_hint}", "{t.level}" }
                     select {
-                        id: "q-level", title: "{t.level_hint}",
+                        id: "q-level", title: "{t.level_hint}", "aria-describedby": "q-level-hint",
                         onchange: { let id = id.clone(); move |e: FormEvent| {
                             let level = e.value().parse().ok().and_then(Level::from_number).unwrap_or_default();
                             studio.write().edit_question(&id, |q| q.level = level);
@@ -401,24 +561,26 @@ fn question_editor(
                         }
                     }
                     // Bloom's levels are not every teacher's words: what they mean, in a line.
-                    p { class: "muted small-text", "{t.level_short}" }
+                    p { id: "q-level-hint", class: "muted small-text", "{t.level_short}" }
+                }
+                div { class: "field narrow",
+                    label { r#for: "q-seconds", "{t.seconds}" }
+                    input {
+                        id: "q-seconds", r#type: "number", min: "0", placeholder: "{level_seconds}", value: "{seconds}",
+                        "aria-describedby": "q-seconds-hint",
+                        oninput: { let id = id.clone(); move |e: FormEvent| {
+                            let seconds = e.value().trim().parse().unwrap_or(0);
+                            studio.write().edit_question(&id, |q| q.estimated_seconds = seconds);
+                        } },
+                    }
+                    p { id: "q-seconds-hint", class: "muted small-text", "{seconds_auto}" }
                 }
             }
-            // Rarely changed, and technical: out of the way until asked for.
+            // Rarely changed, and never shown to students: out of the way until asked for.
             details { class: "advanced",
-                summary { "{t.advanced}" }
+                summary { Glyph { icon: Icon::Lock } " {t.advanced}" }
                 div { class: "fields",
                     IdField { key: "{id}", studio, id: id.clone(), t_id: t.id, t_empty: t.id_empty, t_bad: t.id_bad, t_taken: t.id_taken }
-                    div { class: "field narrow",
-                        label { r#for: "q-seconds", "{t.seconds}" }
-                        input {
-                            id: "q-seconds", r#type: "number", min: "0", placeholder: "{t.seconds_auto}", value: "{seconds}",
-                            oninput: { let id = id.clone(); move |e: FormEvent| {
-                                let seconds = e.value().trim().parse().unwrap_or(0);
-                                studio.write().edit_question(&id, |q| q.estimated_seconds = seconds);
-                            } },
-                        }
-                    }
                 }
             }
             div { class: "segmented kinds", role: "group", "aria-label": "{t.kind_label}",
@@ -435,14 +597,23 @@ fn question_editor(
             section { class: "statement", "aria-labelledby": "statement-title",
                 div { class: "statement-bar",
                     h2 { id: "statement-title", "{t.statement}" }
-                    div { class: "toolbar",
-                        IconButton { icon: Icon::Text, label: t.add_text, tip: t.tip_add_text, onclick: { let id = id.clone(); move |_| studio.write().add_text_block(&id) } }
-                        IconButton { icon: Icon::Braces, label: t.add_code, tip: t.tip_add_code, onclick: { let id = id.clone(); move |_| {
+                    // Each button says what it adds, at every width: they are not obvious icons.
+                    div { class: "toolbar labelled",
+                        IconButton { icon: Icon::Text, label: t.add_text, tip: t.tip_add_text, shown: true, onclick: { let id = id.clone(); move |_| studio.write().add_text_block(&id) } }
+                        IconButton { icon: Icon::Braces, label: t.add_code, tip: t.tip_add_code, shown: true, onclick: { let id = id.clone(); move |_| {
                             let lang = studio.read().project.paper.questions.iter().flat_map(|q| q.code_blocks()).last().map(|c| c.language.clone()).unwrap_or_default();
                             studio.write().add_code_block(&id, &lang);
                         } } }
-                        IconButton { icon: Icon::Sigma, label: t.add_formula, tip: t.tip_add_formula, onclick: { let id = id.clone(); move |_| studio.write().add_formula_block(&id) } }
-                        IconFile { icon: Icon::Image, label: t.add_media, tip: t.tip_add_media, multiple: true,
+                        IconMenu { icon: Icon::Sigma, label: t.add_formula, tip: t.tip_add_formula, shown: true,
+                            for (k, latex) in FORMULA_PALETTE.into_iter().enumerate() {
+                                button { key: "{k}",
+                                    onclick: { let id = id.clone(); move |_| insert_from_palette(studio, id.clone(), latex) },
+                                    "{t.palette[k]}"
+                                }
+                            }
+                            button { class: "menu-separated", onclick: { let id = id.clone(); move |_| studio.write().add_formula_block(&id) }, "{t.formula_line}" }
+                        }
+                        IconFile { icon: Icon::Image, label: t.add_media, tip: t.tip_add_media, multiple: true, shown: true,
                             accept: "image/*,audio/*,video/*",
                             onchange: { let id = id.clone(); move |e: FormEvent| {
                                 let id = id.clone();
@@ -456,9 +627,9 @@ fn question_editor(
                             } },
                         }
                         if recording() {
-                            IconButton { class: "recording", icon: Icon::Stop, label: t.stop, tip: t.stop_recording, onclick: move |_| actions::stop_recording() }
+                            IconButton { class: "recording", icon: Icon::Stop, label: t.stop, tip: t.stop_recording, shown: true, onclick: move |_| actions::stop_recording() }
                         } else {
-                            IconButton { icon: Icon::Mic, label: t.record, tip: t.tip_record, onclick: { let id = id.clone(); move |_| actions::start_recording(studio, recording, notice, t, id.clone()) } }
+                            IconButton { icon: Icon::Mic, label: t.record, tip: t.tip_record, shown: true, onclick:{ let id = id.clone(); move |_| actions::start_recording(studio, recording, notice, t, id.clone()) } }
                         }
                     }
                 }
@@ -468,8 +639,8 @@ fn question_editor(
                     div { key: "{k}", class: "block",
                         {block_editor(studio, s, &id, k, block, t)}
                         div { class: "block-actions",
-                            IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.block_up, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, |q| { ops::move_item(&mut q.body, k, true); }) } }
-                            IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.block_down, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, |q| { ops::move_item(&mut q.body, k, false); }) } }
+                            IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.block_up, onclick: { let id = id.clone(); move |_| studio.write().move_block(&id, k, true) } }
+                            IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.block_down, onclick: { let id = id.clone(); move |_| studio.write().move_block(&id, k, false) } }
                             IconButton { icon: Icon::Close, label: t.remove, tip: t.block_remove, onclick: { let id = id.clone(); move |_| studio.write().remove_block(&id, k) } }
                         }
                     }
@@ -494,40 +665,43 @@ fn question_editor(
                         div { class: "answer-texts",
                             input {
                                 r#type: "text", class: "answer-text",
+                                "data-field": "{Field::Answer(k).name()}", "data-question": "{qid}",
                                 "aria-label": "{t.answer_placeholder} {letter}",
                                 placeholder: "{t.answer_placeholder} {letter}",
                                 value: "{option.text}",
                                 oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.options[k].text = e.value()) },
                             }
+                            {student_label(&format!("x-{id}-{k}"), t.explanation, t)}
                             textarea {
-                                class: "explanation-text", rows: "1",
-                                "aria-label": "{t.explanation_placeholder} ({letter})",
+                                id: "x-{id}-{k}", class: "explanation-text", rows: "1",
+                                "data-field": "{Field::Explanation(k).name()}", "data-question": "{qid}",
                                 placeholder: "{t.explanation_placeholder}",
                                 value: "{option.explanation}",
                                 oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.options[k].explanation = e.value()) },
                             }
                         }
                         div { class: "block-actions",
-                            IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_answer_up, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, |q| { ops::move_option(q, k, true); }) } }
-                            IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_answer_down, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, |q| { ops::move_option(q, k, false); }) } }
-                            IconButton { icon: Icon::Close, label: t.remove, tip: t.remove_answer, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, |q| ops::remove_option(q, k)) } }
+                            IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_answer_up, onclick: { let id = id.clone(); move |_| studio.write().move_option(&id, k, true) } }
+                            IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_answer_down, onclick: { let id = id.clone(); move |_| studio.write().move_option(&id, k, false) } }
+                            IconButton { icon: Icon::Close, label: t.remove, tip: t.remove_answer, onclick: { let id = id.clone(); move |_| studio.write().remove_option(&id, k) } }
                         }
                     }
                 }
                 if kind != Kind::TrueFalse {
-                    IconButton { icon: Icon::Plus, label: t.add_answer, tip: t.tip_add_answer, onclick: { let id = id.clone(); move |_| studio.write().edit_question(&id, ops::add_option) } }
+                    IconButton { icon: Icon::Plus, label: t.add_answer, tip: t.tip_add_answer, onclick: { let id = id.clone(); move |_| studio.write().add_option(&id) } }
                 }
             }
 
             div { class: "fields wide",
                 div { class: "field",
-                    label { r#for: "q-rule", "{t.rule}" }
-                    input { id: "q-rule", r#type: "text", value: "{question.rule}",
-                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.rule = e.value()) } }
+                    {student_label("q-rule", t.rule, t)}
+                    textarea { id: "q-rule", rows: "2", value: "{question.rule}", placeholder: "{t.rule_placeholder}",
+                        "data-field": "{Field::Rule.name()}", "data-question": "{qid}",
+                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.rule = e.value().replace('\n', " ")) } }
                 }
                 div { class: "field",
-                    label { r#for: "q-review", "{t.review}" }
-                    input { id: "q-review", r#type: "text", value: "{question.course_ref}",
+                    {student_label("q-review", t.review, t)}
+                    input { id: "q-review", r#type: "text", value: "{question.course_ref}", placeholder: "{t.review_placeholder}",
                         oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, |q| q.course_ref = e.value()) } }
                 }
             }
@@ -539,7 +713,7 @@ fn question_editor(
                     p { class: "muted", "{t.untouched_hint}" }
                 } else {
                     p { class: "sr-only", role: "status", "{t.issue_count(&mine)}" }
-                    {issue_list(&mine, t, None)}
+                    {issue_list(&mine, t, None, Some(studio))}
                 }
             }
             if let Some(results) = results {
@@ -565,6 +739,7 @@ fn block_editor(
                 label { r#for: "b-{k}", class: "block-label", "{t.text_block}" }
                 textarea {
                     id: "b-{k}", rows: "3", value: "{text}",
+                    "data-field": "{Field::Block(k).name()}", "data-question": "{id}",
                     oninput: move |e| studio.write().edit_question(&id, |q| if let Some(Block::Text(text)) = q.body.get_mut(k) { *text = e.value() }),
                 }
             }

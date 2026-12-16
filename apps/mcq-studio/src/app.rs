@@ -25,6 +25,52 @@ use crate::{STUDIO_STYLE, STYLE};
 /// How often the draft is saved when something changed, in milliseconds.
 const AUTOSAVE_MS: u32 = 1500;
 
+/// The page's keyboard and pointer habits, installed once:
+/// - Ctrl+Z (Cmd+Z) undoes and Ctrl+Y or Ctrl+Shift+Z redoes, sent as "undo" and "redo",
+///   except in a field, where the browser undoes the typing;
+/// - a menu closes on a click outside it, and on Escape wherever the keyboard is (inside, the
+///   menu closes itself);
+/// - the field the caret leaves is remembered with its selection (`window.mcqLastField`), for
+///   the formula palette to insert where the teacher was typing;
+/// - the bar's height is kept in `--studio-bar`, for what sticks under it to start below it.
+const KEYS_SCRIPT: &str = r#"
+const measure = () => {
+    const bar = document.querySelector('.studio-bar');
+    if (!bar) { setTimeout(measure, 200); return; }
+    const set = () => document.documentElement.style.setProperty('--studio-bar', bar.getBoundingClientRect().height + 'px');
+    new ResizeObserver(set).observe(bar);
+    set();
+};
+measure();
+const editable = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+const menuOf = (el) => (el && el.closest) ? el.closest('.icon-menu') : null;
+const closeMenus = (keep) => document.querySelectorAll('.icon-menu').forEach((menu) => {
+    if (menu === keep) return;
+    const open = menu.querySelector(':scope > [aria-expanded="true"]');
+    if (open) open.click();
+});
+document.addEventListener('pointerdown', (e) => closeMenus(menuOf(e.target)), true);
+document.addEventListener('focusout', (e) => {
+    const el = e.target;
+    if (!el || !el.dataset || !el.dataset.field) return;
+    const end = el.value ? el.value.length : 0;
+    window.mcqLastField = {
+        question: el.dataset.question || '',
+        field: el.dataset.field,
+        start: el.selectionStart ?? end,
+        end: el.selectionEnd ?? end,
+    };
+}, true);
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeMenus(menuOf(e.target)); return; }
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || editable(e.target)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) { e.preventDefault(); dioxus.send('undo'); }
+    else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); dioxus.send('redo'); }
+});
+await new Promise(() => {});
+"#;
+
 #[component]
 pub fn App() -> Element {
     let mut lang = use_signal(Lang::default);
@@ -36,8 +82,8 @@ pub fn App() -> Element {
     // Dark unless the teacher picks light, for the Studio (remembered on this device) and for its
     // student preview (not remembered).
     let mut dark = use_signal(|| true);
-    let phone = use_signal(|| false);
-    let preview_dark = use_signal(|| true);
+    // The student preview follows the Studio's theme until it is given its own.
+    let preview = crate::preview::use_preview(dark);
     let identity = use_signal(|| None::<Rc<Identity>>);
     let done = use_signal(|| None::<Rc<Done>>);
     let mut correction = use_signal(Correction::default);
@@ -65,7 +111,10 @@ pub fn App() -> Element {
         match restored {
             Some((project, issues)) => {
                 studio.set(Studio::with_issues(project, issues));
-                notice.set(Some(t.restored.to_string()));
+                // An empty draft restored is nothing to announce.
+                if !studio.read().is_blank() {
+                    notice.set(Some(t.restored.to_string()));
+                }
             }
             None => {
                 let code = if language == Lang::Fr { "fr" } else { "en" };
@@ -112,6 +161,21 @@ pub fn App() -> Element {
     });
 
     mcq_player::icon::use_keep_in_view();
+    // Ctrl+Z and Ctrl+Y outside the fields, which keep the browser's own undo for their text.
+    use_future(move || async move {
+        let mut keys = document::eval(KEYS_SCRIPT);
+        while let Ok(key) = keys.recv::<String>().await {
+            match key.as_str() {
+                "undo" => {
+                    studio.write().undo();
+                }
+                "redo" => {
+                    studio.write().redo();
+                }
+                _ => {}
+            }
+        }
+    });
     // Files dropped on the page or pasted: papers open, media join the selected question. Text
     // pasted outside a field opens as a paper when it holds one.
     use_future(move || async move {
@@ -148,6 +212,12 @@ pub fn App() -> Element {
     let theme = if dark() { "dark" } else { "light" };
     let space = studio.read().space;
     let title = studio.read().project.paper.title.clone();
+    // Only what takes something away is announced with its way back; Ctrl+Z undoes the rest.
+    let announced = studio
+        .read()
+        .announce
+        .clone()
+        .filter(|a| a.undone || a.gesture.is_destructive());
     let tabs = [
         (Space::Write, Icon::Pen, t.space_write, t.tip_space_write),
         (
@@ -175,7 +245,8 @@ pub fn App() -> Element {
         div { class: "app studio", "data-theme": "{theme}",
             div { class: "studio-bar",
                 header { class: "top studio-top",
-                    div { class: "brand", "{t.brand}" span { class: "muted", " · {title}" } }
+                    // The title is cut to its room, whole in its tip: the bar keeps its layout.
+                    div { class: "brand", title: "{title}", span { class: "brand-name", "{t.brand}" } span { class: "muted paper-title", "· {title}" } }
                     nav { class: "spaces segmented", "aria-label": "{t.brand}",
                         for (s, icon, label, tip) in tabs {
                             IconButton {
@@ -230,6 +301,7 @@ pub fn App() -> Element {
                             a { href: crate::editor::tutorial_link(t.lang), target: "_blank", rel: "noopener", "{t.help_tutorial}" }
                             a { href: crate::editor::guide_link(t.lang), target: "_blank", rel: "noopener", "{t.help_guide}" }
                             button { onclick: move |_| async move { crate::welcome::copy_ai_prompt(notice, t).await }, "{t.copy_prompt}" }
+                            button { onclick: move |_| async move { demo::open(studio, correction, notice, tour, t, lang()).await }, "{t.welcome_demo}" }
                         }
                         {render::theme_switch(dark(), [t.theme_dark, t.theme_light], [t.tip_theme_dark, t.tip_theme_light],
                             EventHandler::new(move |pick| { dark.set(pick); platform::remember_dark(pick); }))}
@@ -243,6 +315,17 @@ pub fn App() -> Element {
                             IconButton { class: "link", icon: Icon::Close, label: t.close, onclick: move |_| notice.set(None) }
                         }
                     }
+                    if let Some(announce) = announced {
+                        span { class: "announce", role: "status",
+                            span { "{t.announce(&announce)}" }
+                            if announce.undone {
+                                button { class: "link", title: t.tip_redo, onclick: move |_| { studio.write().redo(); }, "{t.redo}" }
+                            } else {
+                                button { class: "link", title: t.tip_undo, onclick: move |_| { studio.write().undo(); }, "{t.undo}" }
+                            }
+                            IconButton { class: "link", icon: Icon::Close, label: t.close, onclick: move |_| studio.write().dismiss_announce() }
+                        }
+                    }
                     if saved() { span { class: "muted saved", "{t.saved_locally}" } }
                 }
             }
@@ -253,7 +336,7 @@ pub fn App() -> Element {
             if ready() {
                 div { class: "studio-main",
                     match space {
-                        Space::Write => write_space(studio, t, recording, notice, phone, preview_dark, class.read().as_ref()),
+                        Space::Write => write_space(studio, t, recording, notice, preview, class.read().as_ref()),
                         Space::Settings => settings_space(studio, t),
                         Space::Publish => rsx! { PublishSpace { studio, identity, done, t } },
                         Space::Correct => rsx! { CorrectSpace { correction, identity, done, lang: lang(), t } },

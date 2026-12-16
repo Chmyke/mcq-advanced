@@ -268,6 +268,57 @@ fn feedback_rules() {
 }
 
 #[test]
+fn missing_feedback_is_advice_not_a_warning() {
+    let mut paper = clean(3);
+    for o in &mut paper.questions[0].options {
+        o.explanation.clear();
+    }
+    paper.questions[1].options[2].explanation.clear();
+    paper.questions[2].rule.clear();
+    paper.themes[0].course_ref.clear();
+    let issues = lint(&paper);
+    for code in [
+        "NO_EXPLANATION",
+        "PARTIAL_EXPLANATION",
+        "NO_RULE",
+        "NO_COURSE_REF",
+    ] {
+        let issue = issues.iter().find(|i| i.code == code).expect(code);
+        assert_eq!(issue.severity, Severity::Info, "{code}");
+    }
+}
+
+#[test]
+fn an_instruction_is_a_question() {
+    for stem in [
+        "Résoudre l'équation suivante",
+        "Calculez $3 \\times 4$.",
+        "Solve for x",
+        "Choisissez la bonne valeur.",
+    ] {
+        assert!(
+            !codes(&with_stem(stem)).contains(&"MISSING_QUESTION"),
+            "{stem}"
+        );
+    }
+}
+
+#[test]
+fn a_formula_counts_as_what_the_student_reads() {
+    // `$\sqrt{49} = 7$ cm` reads "√49 = 7 cm": no longer than "24,5 cm" by much.
+    let mut paper = clean(3);
+    let texts = [r"$\sqrt{49} = 7$ cm", "24,5 cm", "49 cm", "3,5 cm"];
+    for (o, t) in paper.questions[0].options.iter_mut().zip(texts) {
+        o.text = t.into();
+    }
+    assert!(
+        !codes(&paper).contains(&"LENGTH_BIAS"),
+        "{:?}",
+        codes(&paper)
+    );
+}
+
+#[test]
 fn length_bias_per_question() {
     let mut paper = clean(3);
     paper.questions[0].options[0].text = "Yellow, because ripening reveals pigments".into();

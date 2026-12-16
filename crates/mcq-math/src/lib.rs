@@ -10,6 +10,7 @@
 
 #[cfg(feature = "convert")]
 mod convert;
+mod readable;
 mod sanitize;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use mcq_model::{Block, Paper};
 
 #[cfg(feature = "convert")]
 pub use convert::{convert_texts, to_mathml};
+pub use readable::{latex_to_text, readable};
 pub use sanitize::sanitize;
 
 /// The package file holding the converted formulas.
