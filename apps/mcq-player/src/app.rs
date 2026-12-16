@@ -30,6 +30,20 @@ enum Stage {
 struct Loaded {
     bytes: Vec<u8>,
     header: PackageHeader,
+    cover: render::Cover,
+}
+
+impl Loaded {
+    /// `title`: the one noted on this device with a copy; `file`: the file the student chose.
+    fn new(bytes: Vec<u8>, title: Option<String>, file: Option<String>) -> Option<Loaded> {
+        let header = mcq_crypto::inspect(&bytes).ok()?;
+        let cover = render::Cover::read(&bytes, &header, title, file);
+        Some(Loaded {
+            bytes,
+            header,
+            cover,
+        })
+    }
 }
 
 struct Graded {
@@ -168,15 +182,18 @@ pub fn App() -> Element {
         true
     };
     // A package chosen as a file or kept on this device: on to the identification screen.
-    let mut open_package = move |bytes: Vec<u8>| match mcq_crypto::inspect(&bytes) {
-        Ok(header) => {
-            loaded.set(Some(Rc::new(Loaded { bytes, header })));
-            shareable.set(false);
-            error.set(None);
-            stage.set(Stage::Identify);
-        }
-        Err(_) => error.set(Some(lang().texts().not_a_package)),
-    };
+    let mut open_package =
+        move |bytes: Vec<u8>, title: Option<String>, file: Option<String>| match Loaded::new(
+            bytes, title, file,
+        ) {
+            Some(package) => {
+                loaded.set(Some(Rc::new(package)));
+                shareable.set(false);
+                error.set(None);
+                stage.set(Stage::Identify);
+            }
+            None => error.set(Some(lang().texts().not_a_package)),
+        };
     let mut last_current = use_signal(|| 0_usize);
     use_effect(move || {
         let current = session.read().as_ref().map_or(0, |s| s.current);
@@ -223,13 +240,13 @@ pub fn App() -> Element {
         source.set(options.source);
         // A paper given by link (`?paper=...`) opens without choosing a file.
         if let Some(bytes) = platform::package_from_link().await {
-            match mcq_crypto::inspect(&bytes) {
-                Ok(header) => {
-                    loaded.set(Some(Rc::new(Loaded { bytes, header })));
+            match Loaded::new(bytes, None, None) {
+                Some(package) => {
+                    loaded.set(Some(Rc::new(package)));
                     shareable.set(true);
                     stage.set(Stage::Identify);
                 }
-                Err(_) => error.set(Some(lang().texts().not_a_package)),
+                None => error.set(Some(lang().texts().not_a_package)),
             }
         }
     });
@@ -371,11 +388,12 @@ pub fn App() -> Element {
                         class: "sr-only",
                         onchange: move |evt: FormEvent| async move {
                             let Some(file) = evt.files().into_iter().next() else { return };
+                            let file_name = file.name();
                             let Ok(bytes) = file.read_bytes().await else {
                                 error.set(Some(lang().texts().not_a_package));
                                 return;
                             };
-                            open_package(bytes.to_vec());
+                            open_package(bytes.to_vec(), None, Some(file_name));
                         },
                     }
                 }
@@ -384,13 +402,13 @@ pub fn App() -> Element {
                     &unfinished.read().iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
                     t,
                     EventHandler::new(move |(i, k): (usize, usize)| {
-                        let Some((paper, who)) = unfinished.read().get(i).map(|(id, p)| {
-                            (id.clone(), p.names.get(k).cloned().unwrap_or_default())
+                        let Some((paper, who, title)) = unfinished.read().get(i).map(|(id, p)| {
+                            (id.clone(), p.names.get(k).cloned().unwrap_or_default(), p.title.clone())
                         }) else { return };
                         name.set(who);
                         spawn(async move {
                             match platform::kept_paper(&paper).await {
-                                Some(bytes) => open_package(bytes),
+                                Some(bytes) => open_package(bytes, Some(title), None),
                                 None => error.set(Some(lang().texts().not_a_package)),
                             }
                         });
@@ -405,6 +423,7 @@ pub fn App() -> Element {
                 return rsx! {};
             };
             let fingerprint = package.header.teacher.fingerprint();
+            let cover = render::package_cover(&package.cover, package.header.practice, t);
             let opening = package.header.opening;
             let code_label = if opening == OpeningKind::Passphrase {
                 t.passphrase
@@ -467,6 +486,7 @@ pub fn App() -> Element {
                             begin_copy(begin, package, typed_name, Start::Ask).await;
                         });
                     },
+                    {cover}
                     div { class: "fingerprint",
                         span { "{t.fingerprint}" }
                         strong { class: "mono", "{fingerprint}" }

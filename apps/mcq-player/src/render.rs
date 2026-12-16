@@ -66,6 +66,89 @@ impl Opened {
     }
 }
 
+/// What the opening screen tells of a package before it is opened, so a student holding two
+/// packages knows which one this is. The mode is always readable from the header; the title
+/// only when the paper opens without a secret, or when this device noted it with a copy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cover {
+    pub title: Option<String>,
+    /// The paper's time limit in minutes (0: none), known with an open paper only.
+    pub minutes: Option<u32>,
+    /// The file the student chose, the one name left when the title is sealed.
+    pub file: Option<String>,
+}
+
+impl Cover {
+    /// WHY no title in the header: a sealed exam keeps everything but its mode until its code
+    /// is given; the title noted with an unfinished copy on this device stands in for it.
+    pub fn read(
+        bytes: &[u8],
+        header: &PackageHeader,
+        noted_title: Option<String>,
+        file: Option<String>,
+    ) -> Cover {
+        let paper = (header.opening == OpeningKind::Open)
+            .then(|| mcq_crypto::open(bytes, "").ok())
+            .flatten()
+            .map(|p| p.paper);
+        let title = paper
+            .as_ref()
+            .map(|p| p.title.clone())
+            .or(noted_title)
+            .filter(|t| !t.trim().is_empty());
+        Cover {
+            title,
+            minutes: paper.map(|p| p.duration_minutes),
+            file: file.filter(|f| !f.trim().is_empty()),
+        }
+    }
+}
+
+/// The mode of a package, the same pill wherever a package is named: a lock and "EXAM" in
+/// amber, a book and "PRACTICE" in blue.
+pub fn mode_badge(practice: bool, exam_word: &str, practice_word: &str) -> Element {
+    let (class, icon, word) = if practice {
+        ("mode-badge practice", Icon::Book, practice_word)
+    } else {
+        ("mode-badge exam", Icon::Lock, exam_word)
+    };
+    rsx! {
+        span { class: "{class}", Glyph { icon } "{word}" }
+    }
+}
+
+/// The head of the opening screen: the paper's title (or that it is sealed), its mode, its
+/// duration when known and the file it came from.
+pub fn package_cover(cover: &Cover, practice: bool, t: &'static Texts) -> Element {
+    let duration = cover.minutes.map(|m| {
+        let d = if m == 0 {
+            t.no_limit.to_string()
+        } else {
+            format!("{m} {}", t.minutes)
+        };
+        crate::texts::fill(t.cover_duration, &[("duration", d)])
+    });
+    let file = cover
+        .file
+        .as_ref()
+        .map(|f| crate::texts::fill(t.cover_file, &[("file", f.clone())]));
+    rsx! {
+        div { class: "cover",
+            div { class: "cover-head",
+                if let Some(title) = cover.title.as_ref() {
+                    h1 { "{title}" }
+                } else {
+                    h1 { class: "sealed", Glyph { icon: Icon::Lock } " {t.cover_sealed}" }
+                }
+                {mode_badge(practice, t.mode_exam_short, t.mode_practice_short)}
+            }
+            if cover.title.is_none() { p { class: "muted", "{t.cover_sealed_hint}" } }
+            if let Some(line) = duration { p { class: "muted cover-facts", "{line}" } }
+            if let Some(line) = file { p { class: "muted cover-file", "{line}" } }
+        }
+    }
+}
+
 /// The formulas of the correction: the student's, and those of the answer key's files.
 pub fn correction_formulas(opened: &Formulas, key_files: &[mcq_format::binary::Entry]) -> Formulas {
     let mut all = opened.clone();

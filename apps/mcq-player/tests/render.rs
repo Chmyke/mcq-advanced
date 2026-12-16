@@ -1366,3 +1366,43 @@ fn the_correction_marks_missed_answers_apart_and_counts_points() {
     let faults = mcq_player::icon::contract_faults(&html);
     assert!(faults.is_empty(), "{faults:#?}");
 }
+
+#[test]
+fn the_opening_screen_names_the_paper_and_its_mode_before_its_code() {
+    // A practice package opens without a secret: its title and duration show at once.
+    let practice = package(true);
+    let header = mcq_crypto::inspect(&practice).expect("header");
+    let cover = render::Cover::read(&practice, &header, None, Some("algebra.mcqpack".into()));
+    let (paper, _) = mcq_format::read(SAMPLE);
+    assert_eq!(cover.title.as_deref(), Some(paper.title.as_str()));
+    assert_eq!(cover.minutes, Some(paper.duration_minutes));
+    let html = render(move || render::package_cover(&cover, true, Lang::Fr.texts()));
+    assert!(html.contains("class=\"mode-badge practice\""), "{html}");
+    assert!(html.contains("ENTRAÎNEMENT"), "{html}");
+    assert!(
+        html.contains(&format!("<h1>{}</h1>", paper.title)),
+        "{html}"
+    );
+    assert!(html.contains("Fichier\u{a0}: algebra.mcqpack"), "{html}");
+
+    // An exam sealed by its code keeps its title; the mode and the file still tell it apart.
+    let exam = package(false);
+    let header = mcq_crypto::inspect(&exam).expect("header");
+    let sealed = render::Cover::read(&exam, &header, None, Some("algebra-exam.mcqpack".into()));
+    assert_eq!(sealed.title, None);
+    assert_eq!(sealed.minutes, None);
+    let html = render(move || render::package_cover(&sealed, false, Lang::En.texts()));
+    assert!(html.contains("class=\"mode-badge exam\""), "{html}");
+    assert!(html.contains("EXAM"), "{html}");
+    assert!(html.contains("Protected paper"), "{html}");
+    assert!(
+        html.contains("Its title shows once it is opened."),
+        "{html}"
+    );
+    assert!(html.contains("File: algebra-exam.mcqpack"), "{html}");
+
+    // Resumed from this device, the title noted with the copy names it.
+    let noted = render::Cover::read(&exam, &header, Some("Noted title".into()), None);
+    assert_eq!(noted.title.as_deref(), Some("Noted title"));
+    assert_eq!(noted.file, None);
+}

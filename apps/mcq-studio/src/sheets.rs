@@ -15,17 +15,9 @@ use crate::texts::{Texts, fill};
 pub const ROOM_SHEET: &str = "room";
 pub const TEACHER_SHEET: &str = "teacher";
 
-/// The mode of a package, the same pill wherever a package is named: a lock and "EXAM" in
-/// amber, a book and "PRACTICE" in blue.
+/// The mode of a package, the same pill as the player's opening screen.
 pub fn mode_badge(practice: bool, t: &'static Texts) -> Element {
-    let (class, icon, word) = if practice {
-        ("mode-badge practice", Icon::Book, t.mode_practice_short)
-    } else {
-        ("mode-badge exam", Icon::Lock, t.mode_exam_short)
-    };
-    rsx! {
-        span { class: "{class}", Glyph { icon } "{word}" }
-    }
+    mcq_player::render::mode_badge(practice, t.mode_exam_short, t.mode_practice_short)
 }
 
 fn duration(minutes: u32, t: &'static Texts) -> String {
