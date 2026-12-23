@@ -65,8 +65,8 @@ fn main() -> Result<(), String> {
     let mut shown = String::new();
     loop {
         let visit = host.visit();
-        for (name, sealed) in visit.copies {
-            correction.collect(&name, sealed, Some(&teacher));
+        for copy in visit.copies {
+            correction.collect(copy, Some(&teacher));
         }
         let handed_in = visit.rows.iter().filter(|r| r.handed_in).count();
         let silent = visit.rows.iter().filter(|r| r.silent).count();

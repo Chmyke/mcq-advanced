@@ -3,7 +3,8 @@
 # PITFALL: never run cargo from Git Bash on Windows; its link.exe shadows MSVC.
 # Keep this file pure ASCII.
 $ErrorActionPreference = 'Stop'
-if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
+# On Linux, where build-web.ps1 also runs, cc links and nothing is to load.
+if ($env:OS -eq 'Windows_NT' -and -not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (-not (Test-Path -LiteralPath $locator)) { throw 'Visual Studio C++ build tools are required.' }
     $studio = & $locator -latest -products '*' -property installationPath
@@ -20,6 +21,7 @@ if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
 }
 # Binaries are public: map the profile folder to "~" so no build reveals the author's paths.
 # cargo keys its cache on this flag, so every build must get the same one.
-$remap = "--remap-path-prefix=$env:USERPROFILE=~"
+$profileFolder = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+$remap = "--remap-path-prefix=$profileFolder=~"
 $flags = @($env:CARGO_ENCODED_RUSTFLAGS -split [char]0x1f | Where-Object { $_ })
 if ($flags -notcontains $remap) { $env:CARGO_ENCODED_RUSTFLAGS = ($flags + $remap) -join [char]0x1f }

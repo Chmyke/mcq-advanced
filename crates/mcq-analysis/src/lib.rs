@@ -1053,7 +1053,7 @@ fn name_key(name: &str) -> String {
 
 /// True when both are one student's attempt, sent twice or caught at two moments: the same paper,
 /// the same name, and one log going on from the other. Two students of one name differ from
-/// their first answers on.
+/// their first answers on; a copy with nothing in its log only goes with one that says the same.
 pub fn same_attempt(a: &Submission, b: &Submission) -> bool {
     let writing = |s: &Submission| {
         let end = s.log.iter().position(|e| e.kind == LogKind::Submit);
@@ -1063,7 +1063,7 @@ pub fn same_attempt(a: &Submission, b: &Submission) -> bool {
     a.paper_id == b.paper_id
         && name_key(&a.student_name) == name_key(&b.student_name)
         && a.log[..shared] == b.log[..shared]
-        && (shared > 0 || a.answers == b.answers || writing(a) != writing(b))
+        && (shared > 0 || a.answers == b.answers)
 }
 
 /// The number of identical wrong answers when two copies answer every question alike.

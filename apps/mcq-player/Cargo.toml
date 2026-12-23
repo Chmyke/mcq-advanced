@@ -9,6 +9,7 @@ rust-version.workspace = true
 [features]
 default = []
 web = ["dioxus/web", "getrandom/wasm_js", "dep:web-sys"]
+# The Studio's desktop window uses this crate as a library: its dialogs, its storage.
 desktop = ["dioxus/desktop", "dep:rfd"]
 
 [dependencies]
@@ -26,10 +27,6 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 web-sys = { version = "0.3", optional = true, default-features = false, features = ["Location"] }
 # The desktop program's "Save as" dialog; the same version and features dioxus-desktop already uses.
 rfd = { version = "0.17.2", optional = true, default-features = false, features = ["xdg-portal"] }
-
-[build-dependencies]
-# The icon and name of the Windows program (build.rs); nothing of it ships in the program.
-winresource = "0.1"
 
 [dev-dependencies]
 dioxus-ssr = "0.7"

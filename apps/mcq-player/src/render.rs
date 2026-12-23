@@ -862,8 +862,6 @@ pub struct HandedIn {
     pub saved: bool,
     /// The copy's file name, as saved.
     pub file: String,
-    /// The desktop program, which asks where to save: no Downloads folder to name, no share.
-    pub desktop: bool,
     pub message: Option<String>,
 }
 
@@ -877,8 +875,6 @@ pub fn handed_in_steps(
     let file = [("file", h.file.clone())];
     let first = if !h.saved {
         crate::texts::fill(t.step_save, &file)
-    } else if h.desktop {
-        crate::texts::fill(t.step_saved_desktop, &file)
     } else {
         crate::texts::fill(t.step_saved, &file)
     };
@@ -890,10 +886,8 @@ pub fn handed_in_steps(
                 div { class: "step-buttons",
                     IconButton { class: if h.saved { "save-copy" } else { "save-copy primary" }, icon: Icon::Download,
                         label: save_label, shown: true, onclick: move |_| on_save.call(()) }
-                    if !h.desktop {
-                        IconButton { class: "share-copy", icon: Icon::Share, label: t.share_copy, shown: true,
-                            onclick: move |_| on_share.call(()) }
-                    }
+                    IconButton { class: "share-copy", icon: Icon::Share, label: t.share_copy, shown: true,
+                        onclick: move |_| on_share.call(()) }
                     IconButton { class: "copy-as-text", icon: Icon::Copy, label: t.copy_as_text, tip: t.copy_as_text_tip, shown: true,
                         onclick: move |_| on_copy_text.call(()) }
                 }

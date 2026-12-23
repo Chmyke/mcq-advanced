@@ -11,7 +11,7 @@ use mcq_crypto::Identity;
 use mcq_player::icon::{Glyph, Icon, IconButton};
 
 use crate::correction::Correction;
-use crate::host::{self, Host, OpenError, Row, Step};
+use crate::host::{self, Collected, Host, OpenError, Row, Step};
 use crate::platform;
 use crate::state::{Space, Studio};
 use crate::texts::{Texts, fill};
@@ -25,6 +25,8 @@ pub struct Live {
     pub host: Rc<Host>,
     pub title: String,
     pub step: Step,
+    /// Just ended: the last pages are handing in.
+    pub collecting: bool,
     pub rows: Vec<Row>,
     /// Asked when the room opened and again while it has none: a laptop joins the Wi-Fi late.
     pub links: Vec<String>,
@@ -34,6 +36,7 @@ impl PartialEq for Live {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.host, &other.host)
             && self.step == other.step
+            && self.collecting == other.collecting
             && self.rows == other.rows
             && self.links == other.links
     }
@@ -49,7 +52,7 @@ pub fn open(
     t: &Texts,
 ) -> Result<(), String> {
     // The former room frees its port first, so the address stays the same.
-    live.set(None);
+    close(live, correction, Some(teacher));
     let host = Host::open(package, teacher, title).map_err(|e| t.room_error(&e))?;
     {
         let mut c = correction.write();
@@ -59,11 +62,39 @@ pub fn open(
     live.set(Some(Live {
         title: title.to_string(),
         step: host.step(),
+        collecting: false,
         rows: Vec::new(),
         links: host.links(),
         host: Rc::new(host),
     }));
     Ok(())
+}
+
+/// Closes the open room, if any: what it received goes to the correction first.
+fn close(
+    mut live: Signal<Option<Live>>,
+    correction: Signal<Correction>,
+    teacher: Option<&Identity>,
+) {
+    let open = live.peek().as_ref().map(|l| Rc::clone(&l.host));
+    if let Some(host) = open {
+        hand_over(correction, host.close().copies, teacher);
+        live.set(None);
+    }
+}
+
+fn hand_over(
+    mut correction: Signal<Correction>,
+    copies: Vec<Collected>,
+    teacher: Option<&Identity>,
+) {
+    if copies.is_empty() {
+        return;
+    }
+    let mut c = correction.write();
+    for copy in copies {
+        c.collect(copy, teacher);
+    }
 }
 
 impl Texts {
@@ -80,7 +111,7 @@ impl Texts {
 /// Follows the open room for as long as the app runs.
 pub async fn follow(
     mut live: Signal<Option<Live>>,
-    mut correction: Signal<Correction>,
+    correction: Signal<Correction>,
     identity: Signal<Option<Rc<Identity>>>,
 ) {
     loop {
@@ -89,15 +120,11 @@ pub async fn follow(
             continue;
         };
         let visit = now.host.visit();
-        if !visit.copies.is_empty() {
-            let id = identity.peek().clone();
-            let mut c = correction.write();
-            for (name, sealed) in visit.copies {
-                c.collect(&name, sealed, id.as_deref());
-            }
-        }
+        let id = identity.peek().clone();
+        hand_over(correction, visit.copies, id.as_deref());
         let next = Live {
             step: now.host.step(),
+            collecting: now.host.collecting(),
             rows: visit.rows,
             links: if now.links.is_empty() {
                 now.host.links()
@@ -116,6 +143,8 @@ pub async fn follow(
 #[component]
 pub fn RoomPanel(
     live: Signal<Option<Live>>,
+    correction: Signal<Correction>,
+    identity: Signal<Option<Rc<Identity>>>,
     studio: Signal<Studio>,
     question_count: usize,
     t: &'static Texts,
@@ -197,7 +226,7 @@ pub fn RoomPanel(
                 if writing > 0 {
                     span { " · " }
                     span {
-                        if now.step == Step::Open {
+                        if now.step == Step::Open || now.collecting {
                             {fill(t.room_writing, &[("n", writing.to_string())])}
                         } else {
                             {fill(t.room_collected, &[("n", writing.to_string())])}
@@ -229,7 +258,7 @@ pub fn RoomPanel(
                 Step::Open => rsx! {
                     div { class: "actions",
                         button { class: "primary", disabled: now.rows.is_empty(), onclick: end, "{t.room_end}" }
-                        {close_button(live, writing, t)}
+                        {close_button(live, correction, identity, writing, t)}
                     }
                     p { class: "muted small-text", "{t.room_safe}" }
                 },
@@ -251,7 +280,7 @@ pub fn RoomPanel(
                                 "{t.room_show_correction}"
                             }
                         }
-                        {close_button(live, 0, t)}
+                        {close_button(live, correction, identity, if now.collecting { writing } else { 0 }, t)}
                     }
                 },
             }
@@ -261,12 +290,19 @@ pub fn RoomPanel(
 }
 
 /// Closes the room; asked first while students are still writing.
-fn close_button(mut live: Signal<Option<Live>>, writing: usize, t: &'static Texts) -> Element {
+fn close_button(
+    live: Signal<Option<Live>>,
+    correction: Signal<Correction>,
+    identity: Signal<Option<Rc<Identity>>>,
+    writing: usize,
+    t: &'static Texts,
+) -> Element {
     rsx! {
         button { class: "link",
             onclick: move |_| async move {
                 if writing == 0 || platform::confirm(t.room_confirm_close).await {
-                    live.set(None);
+                    let teacher = identity.peek().clone();
+                    close(live, correction, teacher.as_deref());
                 }
             },
             "{t.room_close}"

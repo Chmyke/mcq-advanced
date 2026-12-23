@@ -1,9 +1,8 @@
 # Checks every change on GitHub's machines. Windows runs the repository's single check
 # (tools/check.ps1: format, lints, tests, WebAssembly builds, layout in a real browser). Linux
-# lints and tests the desktop build, checks that both programs start, and packs two archives
-# with their SHA-256 lines: mcq-advanced-<version>-linux-x86_64.tar.gz (the teacher's: Studio and
-# candidate program) and mcq-advanced-candidate-<version>-linux-x86_64.tar.gz (the candidate
-# program alone). tools/fetch-linux.ps1 takes them from the run of the commit being released.
+# lints and tests the desktop build, checks that the program starts, and packs
+# mcq-advanced-<version>-linux-x86_64.tar.gz with its SHA-256 line. tools/fetch-linux.ps1 takes it
+# from the run of the commit being released.
 name: Build
 
 on:
@@ -36,6 +35,10 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
+      # Cuts the web builds; its version must be the one of the library in Cargo.lock.
+      - name: wasm-bindgen
+        shell: bash
+        run: cargo install wasm-bindgen-cli --locked --version $(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
       # The private fingerprint list and the local corpus are absent here: check.ps1 runs the
       # structural content rules only, as it says.
       - name: Check
@@ -57,39 +60,39 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev xvfb
       - uses: dtolnay/rust-toolchain@stable
         with:
+          targets: wasm32-unknown-unknown
           components: clippy
+      # Cuts the web builds; its version must be the one of the library in Cargo.lock.
+      - name: wasm-bindgen
+        shell: bash
+        run: cargo install wasm-bindgen-cli --locked --version $(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked --features mcq-player/desktop,mcq-studio/desktop -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Player, served by the exam room
+        shell: pwsh
+        run: ./tools/build-web.ps1 -App player -Out "$PWD/target/web/player"
       - name: Build
-        run: cargo build --release --locked -p mcq-player -p mcq-studio --features desktop
-      - name: Both programs start
+        run: MCQ_PLAYER_WEB="$PWD/target/web/player" cargo build --release --locked -p mcq-studio --features desktop
+      - name: The program starts
         run: |
-          for app in mcq-player mcq-studio; do
-            status=0
-            timeout 15 xvfb-run -a "target/release/$app" || status=$?
-            # 124: still running when stopped, as a window should be.
-            if [ "$status" -ne 124 ]; then echo "$app exited with $status"; exit 1; fi
-          done
+          status=0
+          timeout 15 xvfb-run -a target/release/mcq-studio || status=$?
+          # 124: still running when stopped, as a window should be.
+          if [ "$status" -ne 124 ]; then echo "mcq-studio exited with $status"; exit 1; fi
       - name: Pack
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          # archive name, programs, icons
-          pack() {
-            mkdir -p "dist/$1/icons"
-            for app in $2; do cp "target/release/$app" "dist/$1/"; done
-            for icon in $3; do
-              cp "packaging/icons/$icon-256.png" "dist/$1/icons/$icon.png"
-              cp "packaging/icons/$icon.svg" "dist/$1/icons/$icon.svg"
-            done
-            cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/README.txt packaging/linux/THIRD-PARTY-NOTICES.txt "dist/$1/"
-            cp LICENSE "dist/$1/LICENSE.txt"
-            tar -C dist -czf "dist/$1.tar.gz" "$1"
-          }
-          pack "mcq-advanced-$version-linux-x86_64" "mcq-studio mcq-player" "mcq-studio mcq-candidate"
-          pack "mcq-advanced-candidate-$version-linux-x86_64" "mcq-player" "mcq-candidate"
-          (cd dist && sha256sum "mcq-advanced-$version-linux-x86_64.tar.gz" "mcq-advanced-candidate-$version-linux-x86_64.tar.gz" | awk '{ print toupper($1) "  " $2 }' > SHA256-linux.txt)
+          name="mcq-advanced-$version-linux-x86_64"
+          mkdir -p "dist/$name/icons"
+          cp target/release/mcq-studio "dist/$name/"
+          cp packaging/icons/mcq-studio-256.png "dist/$name/icons/mcq-studio.png"
+          cp packaging/icons/mcq-studio.svg "dist/$name/icons/mcq-studio.svg"
+          cp packaging/linux/install.sh packaging/linux/uninstall.sh packaging/linux/README.txt packaging/linux/THIRD-PARTY-NOTICES.txt "dist/$name/"
+          cp LICENSE "dist/$name/LICENSE.txt"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" | awk '{ print toupper($1) "  " $2 }' > SHA256-linux.txt)
           cat dist/SHA256-linux.txt
       - uses: actions/upload-artifact@v4
         with:

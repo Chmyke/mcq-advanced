@@ -258,7 +258,9 @@ pub fn App() -> Element {
             spawn(async move { line.send(&room::token(&key).await, false, &result.bytes) });
         }
     });
-    // Handed in, or reopened after a reload: the sealed copy goes at once, until received.
+    // Handed in, or reopened after a reload: the sealed copy goes at once, until received. Sent
+    // even when saved as a file: only the room's word says that the teacher has it, and the room
+    // keeps the first copy handed in whatever comes after.
     use_effect(move || {
         let (Some(line), true) = (in_room(), room_attempt()) else {
             return;
@@ -273,9 +275,6 @@ pub fn App() -> Element {
         else {
             return;
         };
-        if copy_saved() {
-            return;
-        }
         delivery.set(Delivery::Sending);
         spawn(async move { line.send(&room::token(&key).await, true, &bytes) });
     });
@@ -877,7 +876,6 @@ pub fn App() -> Element {
             let handed = render::HandedIn {
                 saved: copy_saved(),
                 file: platform::file_name(&file_name),
-                desktop: cfg!(feature = "desktop"),
                 message: save_message(),
             };
             let on_save = EventHandler::new(move |()| {

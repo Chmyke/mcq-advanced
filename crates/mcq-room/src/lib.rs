@@ -3,7 +3,8 @@
 //! OWNER:   owns its port, its threads and its folder; it never opens a copy itself: the caller
 //!          says whether bytes are a copy of this paper (`Setup::accept`).
 //! INVARIANTS: a copy is acknowledged only once it is on disk; a copy handed in is never replaced
-//!             by a draft; nothing about one student is ever served to another.
+//!             by a draft nor by another copy; nothing about one student is ever served to
+//!             another; once closed, nothing more is acknowledged.
 //!
 //! What the player asks for, all under the room's address:
 //! - `GET /` and the player's files; `GET /paper.mcqpack`, the published paper;
@@ -12,19 +13,18 @@
 //!   answer is the state. `<token>`, 32 hex digits drawn by the player, names one attempt.
 
 mod address;
+mod http;
 mod qr;
 mod store;
 
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::net::TcpListener;
+use std::net::{IpAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
-use tiny_http::{Header, Method, Request, Response, Server};
+use http::{Reply, Request, Server};
 
 pub use address::addresses;
 pub use qr::qr_svg;
@@ -36,7 +36,8 @@ pub const PORTS: std::ops::RangeInclusive<u16> = 8484..=8499;
 pub const MAX_COPY_BYTES: usize = 512 * 1024;
 /// More attempts than this is not a class.
 pub const MAX_DESKS: usize = 1000;
-const WORKERS: usize = 8;
+/// One device cannot take every seat; a whole year group behind one address still fits.
+pub const MAX_DESKS_PER_ADDRESS: usize = 200;
 
 /// One file of the player, by its path from the page.
 #[derive(Debug, Clone)]
@@ -121,11 +122,19 @@ struct Seat {
     seen: Instant,
 }
 
+#[derive(Default)]
+struct Seats {
+    by_token: BTreeMap<String, Seat>,
+    /// Seats taken since the room opened, by address.
+    taken: BTreeMap<IpAddr, usize>,
+    closed: bool,
+}
+
 struct Shared {
     files: BTreeMap<String, File>,
     store: store::Store,
     accept: Accept,
-    seats: Mutex<BTreeMap<String, Seat>>,
+    seats: Mutex<Seats>,
     state: Mutex<State>,
     /// Goes up with every copy received.
     revision: AtomicU64,
@@ -134,14 +143,13 @@ struct Shared {
 struct File {
     mime: &'static str,
     gzip: bool,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
 }
 
 /// An open room; dropping it stops the server and frees the port. The copies stay on disk.
 pub struct Room {
-    server: Arc<Server>,
+    server: Server,
     shared: Arc<Shared>,
-    workers: Vec<JoinHandle<()>>,
     port: u16,
 }
 
@@ -175,32 +183,34 @@ impl Room {
             .find_map(|port| TcpListener::bind((interface, port)).ok())
             .ok_or(OpenError::NoPort)?;
         let port = listener.local_addr().map_err(|_| OpenError::NoPort)?.port();
-        let server =
-            Arc::new(Server::from_listener(listener, None).map_err(|_| OpenError::NoPort)?);
         let shared = Arc::new(Shared {
             files: files(setup.player, setup.package),
             store,
             accept: setup.accept,
-            seats: Mutex::new(seats),
+            seats: Mutex::new(Seats {
+                by_token: seats,
+                ..Seats::default()
+            }),
             state: Mutex::default(),
             revision: AtomicU64::new(1),
         });
-        let workers = (0..WORKERS)
-            .map(|_| {
-                let (server, shared) = (Arc::clone(&server), Arc::clone(&shared));
-                std::thread::spawn(move || {
-                    while let Ok(request) = server.recv() {
-                        shared.answer(request);
-                    }
-                })
-            })
-            .collect();
+        let answering = Arc::clone(&shared);
+        let server = Server::start(listener, MAX_COPY_BYTES, move |request| {
+            answering.answer(request)
+        })
+        .map_err(|_| OpenError::NoPort)?;
         Ok(Room {
             server,
             shared,
-            workers,
             port,
         })
+    }
+
+    /// Closes for good: the port is free and no copy is acknowledged any more, so what `desks`
+    /// says from now on is everything the room will ever have received.
+    pub fn close(&self) {
+        lock(&self.shared.seats).closed = true;
+        self.server.stop();
     }
 
     pub fn port(&self) -> u16 {
@@ -219,6 +229,7 @@ impl Room {
     /// Every attempt received, by token.
     pub fn desks(&self) -> Vec<Desk> {
         lock(&self.shared.seats)
+            .by_token
             .iter()
             .map(|(token, seat)| Desk {
                 token: token.clone(),
@@ -240,12 +251,7 @@ impl Room {
 
 impl Drop for Room {
     fn drop(&mut self) {
-        for _ in &self.workers {
-            self.server.unblock();
-        }
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
-        }
+        self.close();
     }
 }
 
@@ -276,14 +282,14 @@ fn files(player: Vec<Asset>, package: Vec<u8>) -> BTreeMap<String, File> {
             File {
                 mime,
                 gzip: true,
-                bytes: gzip(&bytes),
+                bytes: Arc::from(gzip(&bytes)),
             },
         );
     }
     let package = File {
         mime: "application/octet-stream",
         gzip: false,
-        bytes: package,
+        bytes: Arc::from(package),
     };
     files.insert("paper.mcqpack".to_string(), package);
     files
@@ -315,112 +321,92 @@ fn is_token(text: &str) -> bool {
 }
 
 impl Shared {
-    fn answer(&self, mut request: Request) {
-        let url = request.url().to_string();
-        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-        let path = path.trim_start_matches('/');
-        let reply = match request.method() {
-            Method::Get if path == "state" => {
-                if let Some(seat) = lock(&self.seats).get_mut(query) {
+    fn answer(&self, request: &Request) -> Reply {
+        let path = request.path.as_str();
+        match request.method.as_str() {
+            "GET" if path == "state" => {
+                if let Some(seat) = lock(&self.seats).by_token.get_mut(&request.query) {
                     seat.seen = Instant::now();
                 }
-                text(200, &lock(&self.state).line())
+                self.say_state()
             }
-            Method::Get => {
+            "GET" => {
                 let path = if path.is_empty() { "index.html" } else { path };
                 match self.files.get(path) {
                     Some(file) => serve(file),
-                    None => text(404, "not found"),
+                    None => Reply::text(404, "not found"),
                 }
             }
-            Method::Post => match path.split_once('/') {
+            "POST" => match path.split_once('/') {
                 Some(("draft", token)) if is_token(token) => {
-                    self.receive(token, Stage::Draft, &mut request)
+                    self.receive(token, Stage::Draft, request)
                 }
                 Some(("copy", token)) if is_token(token) => {
-                    self.receive(token, Stage::HandedIn, &mut request)
+                    self.receive(token, Stage::HandedIn, request)
                 }
-                _ => text(404, "not found"),
+                _ => Reply::text(404, "not found"),
             },
-            _ => text(405, "not allowed"),
-        };
-        // A phone gone meanwhile is not an error of the room's.
-        let _ = request.respond(reply);
+            _ => Reply::text(405, "not allowed"),
+        }
+    }
+
+    fn say_state(&self) -> Reply {
+        Reply::text(200, &lock(&self.state).line())
     }
 
     /// Takes a copy: checked, written, then acknowledged with the room's state.
-    fn receive(&self, token: &str, stage: Stage, request: &mut Request) -> Reply {
-        let mut bytes = Vec::new();
-        let limit = MAX_COPY_BYTES as u64 + 1;
-        if request
-            .as_reader()
-            .take(limit)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
-            return text(400, "unreadable");
-        }
-        if bytes.len() > MAX_COPY_BYTES {
-            return text(413, "too large");
-        }
-        if !(self.accept)(&bytes) {
-            return text(422, "not a copy of this paper");
+    fn receive(&self, token: &str, stage: Stage, request: &Request) -> Reply {
+        let bytes = request.body.as_slice();
+        if !(self.accept)(bytes) {
+            return Reply::text(422, "not a copy of this paper");
         }
         // Held while writing: the file and the seat always agree.
-        let mut seats = lock(&self.seats);
-        let before = seats.get(token).map(|seat| seat.stage);
-        if before.is_none() && seats.len() >= MAX_DESKS {
-            return text(503, "the room is full");
+        let mut guard = lock(&self.seats);
+        let seats = &mut *guard;
+        if seats.closed {
+            return Reply::text(503, "the room is closed");
         }
-        // A draft late on the network never undoes a copy handed in.
-        if !(stage == Stage::Draft && before == Some(Stage::HandedIn)) {
-            if self.store.write(token, stage, &bytes).is_err() {
-                return text(507, "not written");
+        match seats.by_token.get(token).map(|seat| seat.stage) {
+            // The first copy handed in is the one: a draft late on the network, a page reloaded
+            // or a second try after the correction changes nothing.
+            Some(Stage::HandedIn) => {
+                drop(guard);
+                return self.say_state();
             }
-            let seat = Seat {
-                stage,
-                sealed: Arc::from(bytes),
-                seen: Instant::now(),
-            };
-            seats.insert(token.to_string(), seat);
-            self.revision.fetch_add(1, Ordering::Release);
+            Some(Stage::Draft) => {}
+            None => {
+                let from_there = seats.taken.get(&request.from).copied().unwrap_or(0);
+                if seats.by_token.len() >= MAX_DESKS || from_there >= MAX_DESKS_PER_ADDRESS {
+                    return Reply::text(503, "the room is full");
+                }
+            }
         }
-        drop(seats);
-        text(200, &lock(&self.state).line())
+        if self.store.write(token, stage, bytes).is_err() {
+            return Reply::text(507, "not written");
+        }
+        let seat = Seat {
+            stage,
+            sealed: Arc::from(bytes),
+            seen: Instant::now(),
+        };
+        if seats.by_token.insert(token.to_string(), seat).is_none() {
+            *seats.taken.entry(request.from).or_default() += 1;
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+        drop(guard);
+        self.say_state()
     }
 }
 
-type Reply = Response<std::io::Cursor<Vec<u8>>>;
-
-fn header(name: &str, value: &str) -> Option<Header> {
-    Header::from_bytes(name, value).ok()
-}
-
-fn text(status: u16, body: &str) -> Reply {
-    with_headers(
-        Response::from_data(body.as_bytes().to_vec()).with_status_code(status),
-        &[
-            ("Content-Type", "text/plain; charset=utf-8"),
-            ("Cache-Control", "no-store"),
-        ],
-    )
-}
-
 fn serve(file: &File) -> Reply {
-    let reply = Response::from_data(file.bytes.clone());
     // Asked again at every visit: the same address may serve another version next week.
     let mut headers = vec![("Content-Type", file.mime), ("Cache-Control", "no-store")];
     if file.gzip {
         headers.push(("Content-Encoding", "gzip"));
     }
-    with_headers(reply, &headers)
-}
-
-fn with_headers(mut reply: Reply, headers: &[(&str, &str)]) -> Reply {
-    for (name, value) in headers {
-        if let Some(header) = header(name, value) {
-            reply.add_header(header);
-        }
+    Reply {
+        status: 200,
+        headers,
+        body: Arc::clone(&file.bytes),
     }
-    reply
 }

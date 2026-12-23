@@ -7,6 +7,7 @@
 //! paper published again after a correction): the copies are marked with the one they answer.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use mcq_analysis::sheet::{RevisionSheet, revision_sheet};
@@ -16,6 +17,8 @@ use mcq_crypto::{Error, Identity, KeyUnlock};
 use mcq_edit::qcmz;
 use mcq_model::Paper;
 use mcq_player::{b64, sealed_text};
+
+use crate::host::Collected;
 
 /// What a decision on a question changed: the class mean before it, and the marks it moved.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +101,8 @@ pub struct Correction {
     sealed: Vec<(String, String, Rc<[u8]>)>,
     /// Files received before the identity was unlocked, opened as soon as it is.
     pending: Vec<(String, Vec<u8>)>,
+    /// The copy each attempt of the exam room gave, by the attempt's name there.
+    desks: BTreeMap<String, String>,
     /// Files that were waiting and that the key unlocked since does not open: another teacher's
     /// work on a shared computer. Kept with the session, never refused, and tried again with the
     /// next key unlocked.
@@ -170,13 +175,14 @@ impl Correction {
         self.settle();
     }
 
-    /// A copy the exam room received: one already in is nothing to tell.
-    pub fn collect(&mut self, name: &str, bytes: Vec<u8>, identity: Option<&Identity>) {
+    /// A copy the exam room received: one already in is nothing to tell. The room knows whose
+    /// attempt it is, so two students of one name stay two.
+    pub fn collect(&mut self, copy: Collected, identity: Option<&Identity>) {
         match identity {
             Some(identity) => {
-                self.open(name, bytes, identity);
+                self.open(&copy.file_name, copy.sealed, Some(&copy.desk), identity);
             }
-            None => self.pending.push((name.to_string(), bytes)),
+            None => self.pending.push((copy.file_name, copy.sealed)),
         }
     }
 
@@ -197,7 +203,7 @@ impl Correction {
         }
         match identity {
             Some(identity) => {
-                if let Some((refusal, _)) = self.open(name, bytes, identity) {
+                if let Some((refusal, _)) = self.open(name, bytes, None, identity) {
                     self.refused.push((name.to_string(), refusal));
                 }
             }
@@ -265,7 +271,7 @@ impl Correction {
     /// A file of the session, opened with `identity`: another teacher's is set aside, not
     /// refused, so locking and changing keys on a shared computer loses nobody's work.
     fn take_back(&mut self, name: String, bytes: Vec<u8>, identity: &Identity) {
-        match self.open(&name, bytes, identity) {
+        match self.open(&name, bytes, None, identity) {
             Some((Refusal::NotYours, bytes)) => self.foreign.push((name, bytes)),
             Some((refusal, _)) => self.refused.push((name, refusal)),
             None => {}
@@ -277,6 +283,7 @@ impl Correction {
         &mut self,
         name: &str,
         bytes: Vec<u8>,
+        desk: Option<&str>,
         identity: &Identity,
     ) -> Option<(Refusal, Vec<u8>)> {
         let refusal = |e: Error| match e {
@@ -304,23 +311,35 @@ impl Correction {
         } else if is_copy(&bytes) {
             match mcq_crypto::open_result(&bytes, identity) {
                 Ok((_, copy_id)) if self.copies.iter().any(|c| c.copy_id == copy_id) => {
+                    if let Some(desk) = desk {
+                        self.desks.insert(desk.to_string(), copy_id);
+                    }
                     Some((Refusal::AlreadyIn, bytes))
                 }
                 Ok((submission, copy_id)) => {
                     // One attempt received twice (a room's draft then the copy, a file saved
                     // again) stays one student: the version that goes furthest is kept.
-                    let twin = self
-                        .copies
-                        .iter()
-                        .position(|c| mcq_analysis::same_attempt(&c.submission, &submission));
+                    let known = desk.and_then(|d| self.desks.get(d)).cloned();
+                    let twin = self.copies.iter().position(|c| match (&known, desk) {
+                        (Some(id), _) => c.copy_id == *id,
+                        // Another student's of the room, whatever the name on it.
+                        (None, Some(_)) if self.desks.values().any(|id| *id == c.copy_id) => false,
+                        _ => mcq_analysis::same_attempt(&c.submission, &submission),
+                    });
                     if let Some(k) = twin {
                         let old = &self.copies[k];
                         if old.submission.log.len() >= submission.log.len() {
                             return Some((Refusal::AlreadyIn, bytes));
                         }
                         let old_id = old.copy_id.clone();
+                        for id in self.desks.values_mut().filter(|id| **id == old_id) {
+                            id.clone_from(&copy_id);
+                        }
                         self.sealed.retain(|(id, _, _)| *id != old_id);
                         self.copies.remove(k);
+                    }
+                    if let Some(desk) = desk {
+                        self.desks.insert(desk.to_string(), copy_id.clone());
                     }
                     self.sealed
                         .push((copy_id.clone(), name.to_string(), Rc::from(bytes)));

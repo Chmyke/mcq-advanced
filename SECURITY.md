@@ -43,6 +43,10 @@ teacher's key alone. Someone on the same network could read the questions, as an
 can, and someone who controls the network could serve a false page: use a network you trust. The
 room accepts only this package and its copies, writes nowhere but its own folder, and stops with
 the program. Drafts are sealed like copies, so a copy left unfinished is collected as it stands.
+The first copy an attempt hands in is final: one sent again after the correction changes nothing.
+Requests have a time limit, a size limit and a share of the room per device, so one phone cannot
+shut the others out. **Not prevented**: anyone in the room can hand in a copy under any name, as
+with paper; the teacher sees it in the list.
 
 Practice packages have no opening code: their answers are readable at once, and the player says so.
 

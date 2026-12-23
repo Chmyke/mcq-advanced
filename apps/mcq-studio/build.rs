@@ -3,7 +3,7 @@
 //!
 //! Also embeds the player's web build, which the exam room serves to the students' phones, when
 //! `MCQ_PLAYER_WEB` names its folder (tools/build-web.ps1). Without it the program says it cannot
-//! open a room: right for a check, never for a release (tools/package-windows.ps1 sets it).
+//! open a room: right for a check, never for a release, which this script refuses to build.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,13 @@ fn main() {
 
 fn embed_player() {
     println!("cargo:rerun-if-env-changed=MCQ_PLAYER_WEB");
+    let set = |name: &str| std::env::var_os(name).is_some();
+    assert!(
+        set("MCQ_PLAYER_WEB")
+            || !set("CARGO_FEATURE_DESKTOP")
+            || std::env::var("PROFILE").as_deref() != Ok("release"),
+        "A desktop release needs the player it serves: set MCQ_PLAYER_WEB (tools/package-windows.ps1)"
+    );
     let mut list = String::from("&[\n");
     if let Some(folder) = std::env::var_os("MCQ_PLAYER_WEB").map(PathBuf::from) {
         assert!(

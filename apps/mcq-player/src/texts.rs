@@ -334,8 +334,6 @@ pub struct Texts {
     pub step_save: &'static str,
     /// Step 1 once saved: `{file}`.
     pub step_saved: &'static str,
-    /// Step 1 once saved by the desktop program, which asked where: `{file}`.
-    pub step_saved_desktop: &'static str,
     /// Step 2.
     pub step_send: &'static str,
     /// Step 3.
@@ -624,7 +622,6 @@ pub static EN: Texts = Texts {
     confirm_nothing_left: "Every question has an answer.",
     step_save: "Save your copy: it goes to the Downloads folder as {file}.",
     step_saved: "Your copy is saved as {file} in Downloads.",
-    step_saved_desktop: "Your copy is saved as {file} where you chose.",
     step_send: "Send this file to your teacher the way they asked (school platform, USB stick, email).",
     step_keep: "Keep it until you get your mark.",
     downloaded: "File downloaded: {file}",
@@ -881,7 +878,6 @@ pub static FR: Texts = Texts {
     confirm_nothing_left: "Toutes les questions ont une réponse.",
     step_save: "Enregistrez votre copie\u{a0}: elle part dans le dossier Téléchargements sous le nom {file}.",
     step_saved: "Votre copie est enregistrée sous le nom {file} dans Téléchargements.",
-    step_saved_desktop: "Votre copie est enregistrée sous le nom {file} à l'endroit choisi.",
     step_send: "Envoyez ce fichier à votre professeur comme il l'a demandé (ENT, clé USB, messagerie).",
     step_keep: "Gardez-le jusqu'à la note.",
     downloaded: "Fichier téléchargé\u{a0}: {file}",

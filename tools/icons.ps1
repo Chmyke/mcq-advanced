@@ -1,5 +1,4 @@
-# Renders the icon of each desktop program from its SVG in packaging/icons: mcq-studio (the
-# teacher's Studio, blue) and mcq-candidate (the student's program, green), each into
+# Renders the icon of the desktop program from its SVG in packaging/icons, mcq-studio, into
 # <name>-256.png (desktop windows, Linux menus) and <name>.ico (Windows programs and installers,
 # 16 to 256 pixels). packaging/icons/mcq-advanced.svg stays the website's icon. Microsoft Edge draws the SVG once, large;
 # System.Drawing scales it down. Run it again after changing the SVG, and commit the result.
@@ -70,4 +69,4 @@ function Write-ProgramIcon([string]$name) {
     }
 }
 
-foreach ($program in 'mcq-studio', 'mcq-candidate') { Write-ProgramIcon $program }
+Write-ProgramIcon 'mcq-studio'

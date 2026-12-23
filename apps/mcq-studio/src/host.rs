@@ -31,8 +31,17 @@ pub struct Row {
 #[derive(Debug, Default)]
 pub struct Visit {
     pub rows: Vec<Row>,
-    /// `(name, sealed copy)`, each copy once.
-    pub copies: Vec<(String, Vec<u8>)>,
+    /// Each copy once, as last received.
+    pub copies: Vec<Collected>,
+}
+
+/// A copy the room gives to the correction.
+#[derive(Debug, Clone)]
+pub struct Collected {
+    /// The attempt it belongs to: a later version of the same one replaces it.
+    pub desk: String,
+    pub file_name: String,
+    pub sealed: Vec<u8>,
 }
 
 /// What the teacher decided about the room.
@@ -66,6 +75,12 @@ mod web {
             Err(OpenError::InBrowser)
         }
         pub fn visit(&self) -> Visit {
+            match *self {}
+        }
+        pub fn close(&self) -> Visit {
+            match *self {}
+        }
+        pub fn collecting(&self) -> bool {
             match *self {}
         }
         pub fn step(&self) -> Step {
@@ -109,7 +124,7 @@ mod native {
     use mcq_model::Submission;
     use mcq_room::{Asset, Reach, Room, Setup, Stage, State};
 
-    use super::{OpenError, Row, Step, Visit};
+    use super::{Collected, OpenError, Row, Step, Visit};
 
     /// The player's page asks for news every few seconds: silent this long, it is gone.
     const SILENT_SECONDS: u64 = 20;
@@ -134,6 +149,7 @@ mod native {
         reach: Reach,
         opened: RefCell<BTreeMap<String, Opened>>,
         over_since: Cell<Option<Instant>>,
+        closed: Cell<bool>,
     }
 
     impl Host {
@@ -201,16 +217,15 @@ mod native {
                 reach,
                 opened: RefCell::default(),
                 over_since: Cell::new(None),
+                closed: Cell::new(false),
             })
         }
 
         /// Reads what came in since the last visit.
         pub fn visit(&self) -> Visit {
             let mut opened = self.opened.borrow_mut();
-            let collect_drafts = self
-                .over_since
-                .get()
-                .is_some_and(|since| since.elapsed() >= GRACE);
+            let collect_drafts =
+                self.closed.get() || (self.over_since.get().is_some() && !self.collecting());
             let mut visit = Visit::default();
             for desk in self.room.desks() {
                 let known = opened
@@ -241,14 +256,32 @@ mod native {
                 });
                 if !entry.collected && (handed_in || collect_drafts) {
                     entry.collected = true;
-                    let name = format!("{}.mcqres", entry.copy.student_name);
-                    visit.copies.push((name, entry.sealed.to_vec()));
+                    visit.copies.push(Collected {
+                        desk: desk.token,
+                        file_name: format!("{}.mcqres", entry.copy.student_name),
+                        sealed: entry.sealed.to_vec(),
+                    });
                 }
             }
             visit
                 .rows
                 .sort_by_key(|row| (row.handed_in, row.name.to_lowercase()));
             visit
+        }
+
+        /// Closes the room for good and gives what the correction still lacks: every copy
+        /// acknowledged to a student, unfinished ones included.
+        pub fn close(&self) -> Visit {
+            self.room.close();
+            self.closed.set(true);
+            self.visit()
+        }
+
+        /// The exam is over and the pages still open are handing in by themselves.
+        pub fn collecting(&self) -> bool {
+            self.over_since
+                .get()
+                .is_some_and(|since| since.elapsed() < GRACE)
         }
 
         pub fn step(&self) -> Step {

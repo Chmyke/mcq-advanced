@@ -5,6 +5,9 @@
 //! The page keeps the network part, so it goes on by itself: only the newest copy waits, sent
 //! again until the room says it is written. Copies are sealed before they reach the page.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use dioxus::prelude::*;
 use mcq_engine::Session;
 
@@ -146,6 +149,17 @@ impl Room {
     }
 }
 
+thread_local! {
+    /// Attempts' names on a device that keeps nothing (a private window, a locked down browser):
+    /// without it every message would come from a new student.
+    static UNKEPT: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The copy saved under `save_key` was erased: a new one is another attempt.
+pub fn forget_token(save_key: &str) {
+    UNKEPT.with_borrow_mut(|kept| kept.remove(save_key));
+}
+
 /// The name of this device's attempt in the room, drawn once and kept with the copy, so a page
 /// reloaded goes on as the same attempt.
 pub async fn token(save_key: &str) -> String {
@@ -153,10 +167,18 @@ pub async fn token(save_key: &str) -> String {
     if let Some(token) = platform::storage_get(&key).await {
         return token;
     }
+    if let Some(token) = UNKEPT.with_borrow(|kept| kept.get(save_key).cloned()) {
+        return token;
+    }
     let mut bytes = [0_u8; 16];
     mcq_crypto::rand_core::Rng::fill_bytes(&mut platform::rng(), &mut bytes);
     let token = platform::hex(&bytes);
     platform::storage_set(&key, &token);
+    if platform::storage_get(&key).await.is_none() {
+        // The first name drawn stays, should two messages have asked at once.
+        return UNKEPT
+            .with_borrow_mut(|kept| kept.entry(save_key.to_string()).or_insert(token).clone());
+    }
     token
 }
 

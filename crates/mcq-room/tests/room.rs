@@ -1,7 +1,7 @@
 //! The room over real sockets: a class handing in at once, and everything that goes wrong.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use mcq_room::{Asset, OpenError, Reach, Room, Setup, Stage, State, qr_svg};
@@ -173,6 +173,13 @@ fn what_is_not_a_copy_is_refused_and_said_so() {
     let mut huge = b"COPY".to_vec();
     huge.resize(mcq_room::MAX_COPY_BYTES + 1, 0);
     assert_eq!(ask(port, "POST", &copy, &huge).0, 413);
+    // The size announced is enough to refuse: nothing is set aside for it.
+    let mut liar = TcpStream::connect(("127.0.0.1", port)).expect("the room listens");
+    let head = format!("POST {copy} HTTP/1.1\r\nContent-Length: 1000000000000000\r\n\r\n");
+    liar.write_all(head.as_bytes()).expect("sent");
+    let mut reply = [0_u8; 12];
+    liar.read_exact(&mut reply).expect("answered");
+    assert_eq!(&reply, b"HTTP/1.1 413");
     // A token is a file name: nothing but hex digits gets near the disk.
     for bad in [
         "../../evil",
@@ -211,6 +218,90 @@ fn the_page_knows_it_is_in_a_room_and_reads_what_the_teacher_decides() {
         room.set_state(state);
         assert_eq!(ask(port, "GET", "/state", b"").1, line.as_bytes());
     }
+    drop(room);
+    let _ = std::fs::remove_dir_all(at);
+}
+
+#[test]
+fn phones_that_stop_midway_block_nobody() {
+    let at = folder("stalled");
+    let room = Room::open(setup(at.clone())).expect("open");
+    let port = room.port();
+    let stalled: Vec<TcpStream> = (0..60)
+        .map(|n| {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).expect("the room listens");
+            let head = format!(
+                "POST /copy/{} HTTP/1.1\r\nContent-Length: 500\r\n\r\nCOPY cut",
+                token(n)
+            );
+            s.write_all(head.as_bytes()).expect("sent");
+            s
+        })
+        .collect();
+    assert_eq!(
+        ask(port, "POST", &format!("/copy/{}", token(99)), b"COPY").0,
+        200
+    );
+    let before = std::time::Instant::now();
+    drop(room);
+    assert!(before.elapsed().as_secs() < 3, "closing waits for nobody");
+    drop(stalled);
+    let _ = std::fs::remove_dir_all(at);
+}
+
+#[test]
+fn the_first_copy_handed_in_is_the_one() {
+    let at = folder("first");
+    let room = Room::open(setup(at.clone())).expect("open");
+    let copy = format!("/copy/{}", token(7));
+    ask(room.port(), "POST", &copy, b"COPY first");
+    room.set_state(State::Correction("ABCD".to_string()));
+    let after = ask(room.port(), "POST", &copy, b"COPY with the correction read");
+    assert_eq!(after, (200, b"correction ABCD".to_vec()));
+    assert_eq!(&*room.desks()[0].sealed, b"COPY first".as_slice());
+    drop(room);
+    let _ = std::fs::remove_dir_all(at);
+}
+
+#[test]
+fn one_device_never_fills_the_room() {
+    let at = folder("greedy");
+    let room = Room::open(setup(at.clone())).expect("open");
+    let status = |n| {
+        ask(
+            room.port(),
+            "POST",
+            &format!("/draft/{}", token(n)),
+            b"COPY",
+        )
+        .0
+    };
+    let status = &status;
+    std::thread::scope(|scope| {
+        for lane in 0..20 {
+            scope.spawn(move || {
+                for n in (lane..mcq_room::MAX_DESKS_PER_ADDRESS).step_by(20) {
+                    assert_eq!(status(n), 200);
+                }
+            });
+        }
+    });
+    assert_eq!(status(5000), 503, "no seat left for this address");
+    assert_eq!(status(3), 200, "those seated go on");
+    drop(room);
+    let _ = std::fs::remove_dir_all(at);
+}
+
+#[test]
+fn a_room_closed_takes_nothing_more_and_gives_its_address_back() {
+    let at = folder("closed");
+    let room = Room::open(setup(at.clone())).expect("open");
+    let port = room.port();
+    ask(port, "POST", &format!("/draft/{}", token(1)), b"COPY");
+    room.close();
+    assert_eq!(room.desks().len(), 1);
+    // Free while the closed room is still held somewhere.
+    TcpListener::bind(("127.0.0.1", port)).expect("the port is free");
     drop(room);
     let _ = std::fs::remove_dir_all(at);
 }

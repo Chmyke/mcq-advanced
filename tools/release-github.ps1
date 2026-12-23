@@ -98,7 +98,7 @@ function Save-FromSite([string]$name) {
 }
 $sums = Save-FromSite 'SHA256.txt'
 $manifest = Read-Manifest ([IO.File]::ReadAllText($sums, $utf8))
-$expected = @("MCQ-Advanced-Setup-$version.exe", "mcq-advanced-$version-linux-x86_64.tar.gz", "MCQ-Advanced-Candidate-Setup-$version.exe", "mcq-advanced-candidate-$version-linux-x86_64.tar.gz")
+$expected = @("MCQ-Advanced-Setup-$version.exe", "mcq-advanced-$version-linux-x86_64.tar.gz")
 if ((@($manifest.Keys | Sort-Object) -join ',') -ne (@($expected | Sort-Object) -join ',')) {
     throw "The site serves $(@($manifest.Keys) -join ', '), not version $version."
 }

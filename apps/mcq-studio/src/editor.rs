@@ -178,6 +178,7 @@ pub fn focus_field(id: &'static str) {
     let eval = document::eval(
         "const id = await dioxus.recv(); \
          setTimeout(() => { const el = document.getElementById(id); \
+         const fold = el && el.closest('details'); if (fold) fold.open = true; \
          if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 50);",
     );
     let _ = eval.send(id);
@@ -517,20 +518,21 @@ fn question_editor(
     let preview = preview::question_preview(s, question, index, t, preview);
     let results = class.and_then(|c| class_stats::for_question(c, question));
     let qid = id.clone();
+    let blocks = question.body.len();
+    let has_formula = question
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Text(text) if text.contains('$')));
+    // What most questions leave as it is, open when this one says something there.
+    let more_open = !question.rule.is_empty()
+        || !question.course_ref.is_empty()
+        || level > 0
+        || question.estimated_seconds > 0;
     rsx! {
         article { class: "editor card", "aria-labelledby": "editor-title",
             header { class: "editor-head",
                 h1 { id: "editor-title", "{t.question} {index + 1}" }
-                div { class: "editor-actions",
-                    IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_question_up, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, true) } }
-                    IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_question_down, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, false) } }
-                    IconButton { icon: Icon::Copy, label: t.duplicate, tip: t.tip_duplicate, onclick: { let id = id.clone(); move |_| studio.write().duplicate_question(&id) } }
-                    IconButton { class: "danger", icon: Icon::Trash, label: t.delete, tip: t.tip_delete, onclick: { let id = id.clone(); move |_| studio.write().remove_question(&id) } }
-                }
-            }
-            div { class: "fields",
-                div { class: "field",
-                    label { r#for: "q-theme", "{t.theme}" }
+                label { class: "editor-theme", r#for: "q-theme", span { "{t.theme}" }
                     select {
                         id: "q-theme",
                         onchange: { let id = id.clone(); move |e: FormEvent| {
@@ -547,52 +549,13 @@ fn question_editor(
                         option { key: "{NEW_THEME}", value: NEW_THEME, "{t.new_theme_option}" }
                     }
                 }
-                div { class: "field",
-                    label { r#for: "q-level", title: "{t.level_hint}", "{t.level}" }
-                    select {
-                        id: "q-level", title: "{t.level_hint}", "aria-describedby": "q-level-hint",
-                        onchange: { let id = id.clone(); move |e: FormEvent| {
-                            let level = e.value().parse().ok().and_then(Level::from_number).unwrap_or_default();
-                            studio.write().edit_question(&id, Part::Level, |q| q.level = level);
-                        } },
-                        for (n, label) in t.levels.iter().enumerate() {
-                            option { key: "{n}", value: "{n}", selected: n as u32 == level, "{label}" }
-                        }
-                    }
-                    // Bloom's levels are not every teacher's words: what they mean, in a line.
-                    p { id: "q-level-hint", class: "muted small-text", "{t.level_short}" }
-                }
-                div { class: "field narrow",
-                    label { r#for: "q-seconds", "{t.seconds}" }
-                    input {
-                        id: "q-seconds", r#type: "number", min: "0", placeholder: "{level_seconds}", value: "{seconds}",
-                        "aria-describedby": "q-seconds-hint",
-                        oninput: { let id = id.clone(); move |e: FormEvent| {
-                            let seconds = e.value().trim().parse().unwrap_or(0);
-                            studio.write().edit_question(&id, Part::Time, |q| q.estimated_seconds = seconds);
-                        } },
-                    }
-                    p { id: "q-seconds-hint", class: "muted small-text", "{seconds_auto}" }
+                div { class: "editor-actions",
+                    IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.tip_question_up, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, true) } }
+                    IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.tip_question_down, onclick: { let id = id.clone(); move |_| studio.write().move_question(&id, false) } }
+                    IconButton { icon: Icon::Copy, label: t.duplicate, tip: t.tip_duplicate, onclick: { let id = id.clone(); move |_| studio.write().duplicate_question(&id) } }
+                    IconButton { class: "danger", icon: Icon::Trash, label: t.delete, tip: t.tip_delete, onclick: { let id = id.clone(); move |_| studio.write().remove_question(&id) } }
                 }
             }
-            // Rarely changed, and never shown to students: out of the way until asked for.
-            details { class: "advanced",
-                summary { Glyph { icon: Icon::Lock } " {t.advanced}" }
-                div { class: "fields",
-                    IdField { key: "{id}", studio, id: id.clone(), t_id: t.id, t_empty: t.id_empty, t_bad: t.id_bad, t_taken: t.id_taken }
-                }
-            }
-            div { class: "segmented kinds", role: "group", "aria-label": "{t.kind_label}",
-                for (k, label) in kinds {
-                    button {
-                        key: "{label}",
-                        "aria-pressed": "{kind == k}",
-                        onclick: { let id = id.clone(); move |_| studio.write().set_kind(&id, k) },
-                        "{label}"
-                    }
-                }
-            }
-
             section { class: "statement", "aria-labelledby": "statement-title",
                 div { class: "statement-bar",
                     h2 { id: "statement-title", "{t.statement}" }
@@ -611,6 +574,7 @@ fn question_editor(
                                 }
                             }
                             button { class: "menu-separated", onclick: { let id = id.clone(); move |_| studio.write().add_formula_block(&id) }, "{t.formula_line}" }
+                            p { class: "muted small-text menu-note", "{t.formula_hint}" }
                         }
                         IconFile { icon: Icon::Image, label: t.add_media, tip: t.tip_add_media, multiple: true, shown: true,
                             accept: "image/*,audio/*,video/*",
@@ -632,22 +596,35 @@ fn question_editor(
                         }
                     }
                 }
-                p { class: "muted hint", "{t.drop_hint}" }
-                p { class: "muted hint", "{t.formula_hint}" }
                 for (k, block) in question.body.iter().enumerate() {
                     div { key: "{k}", class: "block",
                         {block_editor(studio, s, &id, k, block, t)}
-                        div { class: "block-actions",
+                        // A single block has nowhere to go: a plain statement stays a plain field.
+                        if blocks > 1 || !matches!(block, Block::Text(_)) { div { class: "block-actions",
                             IconButton { icon: Icon::ArrowUp, label: t.move_up, tip: t.block_up, onclick: { let id = id.clone(); move |_| studio.write().move_block(&id, k, true) } }
                             IconButton { icon: Icon::ArrowDown, label: t.move_down, tip: t.block_down, onclick: { let id = id.clone(); move |_| studio.write().move_block(&id, k, false) } }
                             IconButton { icon: Icon::Close, label: t.remove, tip: t.block_remove, onclick: { let id = id.clone(); move |_| studio.write().remove_block(&id, k) } }
-                        }
+                        } }
                     }
                 }
+                // How to write one, as soon as there is one to write.
+                if has_formula { p { class: "muted hint", "{t.formula_hint}" } }
             }
 
             section { class: "answers", "aria-labelledby": "answers-title",
-                h2 { id: "answers-title", "{t.answers}" }
+                div { class: "statement-bar",
+                    h2 { id: "answers-title", "{t.answers}" }
+                div { class: "segmented kinds", role: "group", "aria-label": "{t.kind_label}",
+                    for (k, label) in kinds {
+                        button {
+                            key: "{label}",
+                            "aria-pressed": "{kind == k}",
+                            onclick: { let id = id.clone(); move |_| studio.write().set_kind(&id, k) },
+                            "{label}"
+                        }
+                    }
+                }
+                }
                 p { class: "muted hint", if kind == Kind::Multiple { "{t.answers_hint}" } else { "{t.answers_hint_single}" } }
                 // WHY the key names the question and its kind: a reused box that changes from
                 // checkbox to radio, or joins another question's radio group, is unchecked by the
@@ -670,11 +647,11 @@ fn question_editor(
                                 value: "{option.text}",
                                 oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Answer(state::letter(k)), |q| q.options[k].text = e.value()) },
                             }
-                            {student_label(&format!("x-{id}-{k}"), t.explanation, t)}
+                            label { class: "sr-only", r#for: "x-{id}-{k}", "{t.explanation} {letter}, {t.student_sees}" }
                             textarea {
                                 id: "x-{id}-{k}", class: "explanation-text", rows: "1",
                                 "data-field": "{Field::Explanation(k).name()}", "data-question": "{qid}",
-                                placeholder: "{t.explanation_placeholder}",
+                                placeholder: "{t.explanation}, {t.student_sees}",
                                 value: "{option.explanation}",
                                 oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Explanation(state::letter(k)), |q| q.options[k].explanation = e.value()) },
                             }
@@ -687,21 +664,55 @@ fn question_editor(
                     }
                 }
                 if kind != Kind::TrueFalse {
-                    IconButton { icon: Icon::Plus, label: t.add_answer, tip: t.tip_add_answer, onclick: { let id = id.clone(); move |_| studio.write().add_option(&id) } }
+                    IconButton { icon: Icon::Plus, label: t.add_answer, tip: t.tip_add_answer, shown: true, onclick: { let id = id.clone(); move |_| studio.write().add_option(&id) } }
                 }
             }
 
-            div { class: "fields wide",
-                div { class: "field",
-                    {student_label("q-rule", t.rule, t)}
-                    textarea { id: "q-rule", rows: "2", value: "{question.rule}", placeholder: "{t.rule_placeholder}",
-                        "data-field": "{Field::Rule.name()}", "data-question": "{qid}",
-                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Rule, |q| q.rule = e.value().replace('\n', " ")) } }
+            Fold { key: "more-{id}", open: more_open, summary: t.more,
+                div { class: "fields wide",
+                    div { class: "field",
+                        {student_label("q-rule", t.rule, t)}
+                        textarea { id: "q-rule", rows: "2", value: "{question.rule}", placeholder: "{t.rule_placeholder}",
+                            "data-field": "{Field::Rule.name()}", "data-question": "{qid}",
+                            oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Rule, |q| q.rule = e.value().replace('\n', " ")) } }
+                    }
+                    div { class: "field",
+                        {student_label("q-review", t.review, t)}
+                        input { id: "q-review", r#type: "text", value: "{question.course_ref}", placeholder: "{t.review_placeholder}",
+                            oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Revise, |q| q.course_ref = e.value()) } }
+                    }
                 }
-                div { class: "field",
-                    {student_label("q-review", t.review, t)}
-                    input { id: "q-review", r#type: "text", value: "{question.course_ref}", placeholder: "{t.review_placeholder}",
-                        oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Revise, |q| q.course_ref = e.value()) } }
+                div { class: "fields",
+                    div { class: "field",
+                        label { r#for: "q-level", title: "{t.level_hint}", "{t.level}" }
+                        select {
+                            id: "q-level", title: "{t.level_hint}", "aria-describedby": "q-level-hint",
+                            onchange: { let id = id.clone(); move |e: FormEvent| {
+                                let level = e.value().parse().ok().and_then(Level::from_number).unwrap_or_default();
+                                studio.write().edit_question(&id, Part::Level, |q| q.level = level);
+                            } },
+                            for (n, label) in t.levels.iter().enumerate() {
+                                option { key: "{n}", value: "{n}", selected: n as u32 == level, "{label}" }
+                            }
+                        }
+                        // Bloom's levels are not every teacher's words: what they mean, in a line.
+                        p { id: "q-level-hint", class: "muted small-text", "{t.level_short}" }
+                    }
+                    div { class: "field narrow",
+                        label { r#for: "q-seconds", "{t.seconds}" }
+                        input {
+                            id: "q-seconds", r#type: "number", min: "0", placeholder: "{level_seconds}", value: "{seconds}",
+                            "aria-describedby": "q-seconds-hint",
+                            oninput: { let id = id.clone(); move |e: FormEvent| {
+                                let seconds = e.value().trim().parse().unwrap_or(0);
+                                studio.write().edit_question(&id, Part::Time, |q| q.estimated_seconds = seconds);
+                            } },
+                        }
+                        p { id: "q-seconds-hint", class: "muted small-text", "{seconds_auto}" }
+                    }
+                }
+                div { class: "fields",
+                    IdField { key: "{id}", studio, id: id.clone(), t_id: t.id, t_empty: t.id_empty, t_bad: t.id_bad, t_taken: t.id_taken }
                 }
             }
 
@@ -735,9 +746,10 @@ fn block_editor(
     match block {
         Block::Text(text) => rsx! {
             div { class: "block-body",
-                label { r#for: "b-{k}", class: "block-label", "{t.text_block}" }
+                label { r#for: "b-{k}", class: "sr-only", "{t.text_block}" }
                 textarea {
                     id: "b-{k}", rows: "3", value: "{text}",
+                    placeholder: if k == 0 { t.statement_placeholder } else { "" },
                     "data-field": "{Field::Block(k).name()}", "data-question": "{id}",
                     oninput: move |e| studio.write().edit_question(&id, Part::Statement, |q| if let Some(Block::Text(text)) = q.body.get_mut(k) { *text = e.value() }),
                 }
@@ -788,6 +800,19 @@ fn block_editor(
                     }
                 }
             }
+        }
+    }
+}
+
+/// A part folded until asked for, open at first when `open` says it holds something. The browser
+/// keeps it as the teacher leaves it: following the content would close it under the caret.
+#[component]
+fn Fold(open: bool, summary: &'static str, children: Element) -> Element {
+    let first = use_hook(|| open);
+    rsx! {
+        details { class: "advanced", open: first,
+            summary { "{summary}" }
+            {children}
         }
     }
 }

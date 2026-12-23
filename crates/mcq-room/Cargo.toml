@@ -7,8 +7,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-# A small HTTP/1.1 server on plain threads: no async runtime for thirty phones.
-tiny_http = { version = "0.12", default-features = false }
 # The player's program is sent compressed: a third of the bytes over a classroom's Wi-Fi.
 flate2 = "1"
 # The QR code students scan; no dependency of its own.

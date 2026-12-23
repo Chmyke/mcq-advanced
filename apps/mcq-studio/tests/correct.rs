@@ -998,6 +998,15 @@ fn attempt(teacher: &Identity, rng: &mut TestRng, name: &str) -> (Vec<u8>, [Vec<
     (package, [draft, seal(&copy), seal(&copy)])
 }
 
+/// A copy as the exam room gives it, from the attempt `desk`.
+fn collected(desk: &str, sealed: Vec<u8>) -> mcq_studio::host::Collected {
+    mcq_studio::host::Collected {
+        desk: desk.to_string(),
+        file_name: format!("{desk}.mcqres"),
+        sealed,
+    }
+}
+
 #[test]
 fn one_attempt_received_three_times_is_one_student() {
     let mut rng = TestRng(31);
@@ -1005,12 +1014,12 @@ fn one_attempt_received_three_times_is_one_student() {
     let (package, [draft, copy, again]) = attempt(&teacher, &mut rng, "Léa Fictive");
     let mut c = Correction::default();
     c.add_file("x.mcqpack", package, Some(&teacher));
-    c.collect("Léa.mcqres", draft.clone(), Some(&teacher));
+    c.collect(collected("1", draft.clone()), Some(&teacher));
     assert_eq!(c.copies.len(), 1);
-    c.collect("Léa.mcqres", copy, Some(&teacher));
-    c.collect("Léa.mcqres", again.clone(), Some(&teacher));
+    c.collect(collected("1", copy), Some(&teacher));
+    c.collect(collected("1", again.clone()), Some(&teacher));
     // Late or out of order, a draft never replaces the copy handed in.
-    c.collect("Léa.mcqres", draft, Some(&teacher));
+    c.collect(collected("1", draft), Some(&teacher));
     assert_eq!(c.copies.len(), 1);
     let submit = |c: &Correction| c.copies[0].submission.log.last().map(|e| e.kind);
     assert_eq!(submit(&c), Some(LogKind::Submit));
@@ -1018,6 +1027,24 @@ fn one_attempt_received_three_times_is_one_student() {
     // Added by hand, the double is said.
     c.add_file("again.mcqres", again, Some(&teacher));
     assert_eq!(c.refused.last().map(|r| r.1), Some(Refusal::AlreadyIn));
+}
+
+#[test]
+fn two_students_of_one_name_in_the_room_stay_two() {
+    let mut rng = TestRng(34);
+    let teacher = Identity::generate(&mut rng);
+    let (package, copies) = exam(&teacher, &mut rng, &["Martin"]);
+    let key = mcq_crypto::open_answer_key(&package, mcq_crypto::KeyUnlock::Teacher(&teacher));
+    let header = mcq_crypto::inspect(&package).expect("header");
+    let mut blank = Session::new(&key.expect("key"), header.paper_id, "Martin");
+    let blank = mcq_crypto::seal_result(&header, &blank.submit(), &mut rng).expect("seal");
+    let mut c = Correction::default();
+    c.add_file("x.mcqpack", package, Some(&teacher));
+    c.collect(collected("1", copies[0].clone()), Some(&teacher));
+    c.collect(collected("2", blank.bytes), Some(&teacher));
+    // Even an exact replay of a copy under another attempt adds nothing and removes nothing.
+    c.collect(collected("3", copies[0].clone()), Some(&teacher));
+    assert_eq!(c.copies.len(), 2);
 }
 
 #[test]
@@ -1063,7 +1090,7 @@ fn the_rooms_paper_is_analysed_alone_and_the_former_class_kept() {
     let id = mcq_crypto::inspect(&new).expect("header").paper_id;
     c.add_file("new.mcqpack", new, Some(&teacher));
     c.focus(id);
-    c.collect("Dan.mcqres", now[0].clone(), Some(&teacher));
+    c.collect(collected("Dan", now[0].clone()), Some(&teacher));
     let report = c.report().expect("report");
     assert_eq!(report.students.len(), 1);
     assert_eq!(report.left_out(), 0);

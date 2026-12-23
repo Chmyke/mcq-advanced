@@ -1,11 +1,12 @@
 #!/bin/sh
-# Removes what install.sh added, from either archive. Drafts and settings in ~/.local/share/mcq-* are kept.
+# Removes what install.sh added. Drafts and settings in ~/.local/share/mcq-* are kept.
 set -eu
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps="$data/applications"
 icons="$data/icons/hicolor"
 rm -f "$bin/mcq-studio" "$bin/mcq-player" "$apps/mcq-studio.desktop" "$apps/mcq-candidate.desktop"
+# The candidate program, installed up to 0.5.1, goes too.
 for icon in mcq-studio mcq-candidate; do
     rm -f "$icons/256x256/apps/$icon.png" "$icons/scalable/apps/$icon.svg"
 done

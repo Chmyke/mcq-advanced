@@ -115,6 +115,7 @@ fn storage_remove_one(key: &str) {
 
 /// Removes `key`, its stamp and its saved mark.
 pub fn storage_remove(key: &str) {
+    crate::room::forget_token(key);
     if !script_safe(key) {
         return;
     }

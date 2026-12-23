@@ -296,7 +296,7 @@ pub fn PublishSpace(
         div { class: "publish",
             if blocking > 0 { p { class: "notice warn", role: "alert", "{t.publish_blocked} ({blocking})" } }
             if in_room() {
-                RoomPanel { live, studio, question_count: studio.read().project.paper.questions.len(), t }
+                RoomPanel { live, correction, identity, studio, question_count: studio.read().project.paper.questions.len(), t }
             }
             if !in_room() {
             section { class: "card",
