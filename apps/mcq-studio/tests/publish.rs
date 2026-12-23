@@ -5,8 +5,8 @@ use std::cell::RefCell;
 
 use dioxus::prelude::*;
 use mcq_edit::Project;
-use mcq_publish::{Published, RoomSheet, TeacherSheet};
-use mcq_studio::publish::{self, Choices, Done, Publishing, Stale};
+use mcq_publish::{Mode, Published, RoomSheet, TeacherSheet};
+use mcq_studio::publish::{self, Choices, Done, Publishing, Stale, Way};
 use mcq_studio::state::{Part, Space, Studio};
 use mcq_studio::texts::{EN, FR, Texts};
 use mcq_studio::{actions, sheets};
@@ -57,11 +57,13 @@ fn Harness() -> Element {
     });
     let identity = use_signal(|| None);
     let done = use_signal(|| None);
+    let live = use_signal(|| None);
+    let correction = use_signal(Default::default);
     let publishing = use_signal(|| Publishing {
         paper_shown: true,
         ..Publishing::default()
     });
-    rsx! { publish::PublishSpace { studio, identity, done, publishing, t: &FR } }
+    rsx! { publish::PublishSpace { studio, identity, done, live, correction, publishing, t: &FR } }
 }
 
 fn render_publish(setup: impl Fn(&mut Studio) + 'static) -> String {
@@ -93,6 +95,7 @@ fn package_names_carry_the_mode_in_the_interface_language() {
 fn a_result_made_with_other_choices_or_an_older_paper_is_out_of_date() {
     let studio = sample();
     let exam = Choices {
+        way: Way::File,
         practice: false,
         opening_code: true,
         end_code: true,
@@ -112,16 +115,32 @@ fn a_result_made_with_other_choices_or_an_older_paper_is_out_of_date() {
     };
     assert_eq!(done.stale(practice, 4), Some(Stale::Choices));
     assert_eq!(done.stale(exam, 5), Some(Stale::Paper));
-    assert_eq!(practice.recap(&FR), "ENTRAÎNEMENT · sans code");
-    assert_eq!(exam.recap(&FR), "EXAMEN · Code d'ouverture · Code de fin");
-    assert_eq!(Choices::default().recap(&EN), "EXAM · no code");
 }
 
 #[test]
-fn without_a_key_publish_says_why_it_waits() {
+fn the_room_needs_no_code_and_can_always_show_the_correction() {
+    let room = Choices {
+        way: Way::Room,
+        practice: false,
+        opening_code: true,
+        end_code: false,
+    };
+    assert_eq!(
+        room.mode(),
+        Mode::Exam {
+            opening_code: false,
+            end_code: true
+        }
+    );
+}
+
+#[test]
+fn a_first_paper_is_published_without_asking_for_a_key() {
     let html = render_publish(|_| {});
-    assert!(html.contains(&attr(FR.publish_needs_identity)), "{html}");
-    assert!(html.contains("aria-describedby=\"publish-why\""), "{html}");
+    assert!(!html.contains(&attr(FR.publish_needs_identity)), "{html}");
+    assert!(!html.contains("disabled=true>Créer le sujet"), "{html}");
+    // In a browser or a check, no room: the reason is said, not hidden.
+    assert!(html.contains(&attr(FR.way_room_elsewhere)), "{html}");
 }
 
 fn meta_option(s: &mut Studio) {

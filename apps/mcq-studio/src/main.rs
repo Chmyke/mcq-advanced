@@ -3,8 +3,11 @@
 fn main() {
     #[cfg(feature = "desktop")]
     {
-        use dioxus::desktop::{Config, WindowBuilder};
-        let window = WindowBuilder::new().with_title("MCQ Advanced Studio");
+        use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+        // Wide enough for the editor and its preview side by side, and still inside a laptop.
+        let window = WindowBuilder::new()
+            .with_title("MCQ Advanced Studio")
+            .with_inner_size(LogicalSize::new(1240.0, 780.0));
         // Files dropped on the window reach the page, which adds them to the paper.
         let config = Config::new()
             .with_window(window)

@@ -1,22 +1,23 @@
 //! The Correct space: the package and the copies go in, the class's diagnosis comes out, in the
-//! order a teacher acts on it (what to reteach, shared confusions, questions to review, every
-//! question, copies to look at), the marks last; one page per question to settle its key,
-//! revision sheets to print and spreadsheets to export.
+//! order a teacher acts on it: a doubtful key to settle, what to explain again tomorrow, the
+//! marks, the copies to look at, then the themes and every question folded; one page per question
+//! to settle its key, revision sheets to print and spreadsheets to export.
 
 use std::rc::Rc;
 
 use dioxus::prelude::*;
+use mcq_analysis::lesson::{self, Cause, LESSON_POINTS, Point};
 use mcq_analysis::sheet::RevisionSheet;
 use mcq_analysis::text::readable;
 use mcq_analysis::timeline::{Change, Event, Step, Timeline};
 use mcq_analysis::{
     Adjustment, Anomaly, Decision, Finding, MIN_THEME_QUESTIONS, RETEACH_RATE, RETEACH_SHARE,
-    Report, TRAP_RATE, csv, decision,
+    Report, csv, decision,
 };
 use mcq_crypto::Identity;
 use mcq_grade::{ACQUIRED_RATE, FRAGILE_RATE, Mastery, Status};
 use mcq_math::Formulas;
-use mcq_model::{Block, Paper, TimeExtension};
+use mcq_model::{Block, Paper, Question, TimeExtension};
 use mcq_player::icon::{Glyph, Icon, IconButton, IconMenu};
 use mcq_player::texts::Lang as PaperLang;
 use mcq_player::{b64, markdown, render};
@@ -92,6 +93,29 @@ fn option_formulas(paper: &Paper) -> Formulas {
         .flat_map(|q| q.options.iter().map(|o| o.text.as_str()))
         .collect();
     preview::formulas(&texts)
+}
+
+/// A question's statement as the student saw it, its media aside.
+fn statement_view(question: &Question, formulas: &Formulas) -> Element {
+    let tokens = preview::tokens(question);
+    let mut code_index = 0;
+    let blocks: Vec<Element> = question
+        .body
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text(text) => {
+                let html = markdown::block(text, formulas);
+                Some(rsx! { div { class: "prose", dangerous_inner_html: "{html}" } })
+            }
+            Block::Code(code) => {
+                let tok = tokens.get(code_index);
+                code_index += 1;
+                Some(render::code_block(code, tok))
+            }
+            Block::Media(_) => None,
+        })
+        .collect();
+    rsx! { for (k, element) in blocks.into_iter().enumerate() { div { key: "{k}", {element} } } }
 }
 
 /// An option as the student saw it: inline Markdown, code and formulas, as safe HTML.
@@ -906,6 +930,131 @@ fn sort_header(
     }
 }
 
+/// What a point's students did, in one sentence.
+fn cause_line(point: &Point, paper: &Paper, formulas: &Formulas, c: &CorrectTexts) -> Sentence {
+    let quote = |option: &String| [("option", quoted(paper, formulas, &point.question, option))];
+    let counts = |n: usize| [("n", n.to_string()), ("total", point.asked.to_string())];
+    let mut line = match &point.cause {
+        Cause::Believed { option, students } => {
+            fill_quoted(c.lesson_believed, &counts(students.len()), &quote(option))
+        }
+        Cause::Forgot { option, students } => {
+            fill_quoted(c.lesson_forgot, &counts(students.len()), &quote(option))
+        }
+        Cause::Scattered => vec![Piece::Text(fill(
+            c.lesson_scattered,
+            &counts(point.missed.len()),
+        ))],
+    };
+    if point.blank > 0 {
+        line.push(Piece::Text(format!(
+            " · {}",
+            fill(c.lesson_blank, &[("n", point.blank.to_string())])
+        )));
+    }
+    line
+}
+
+/// One question to explain again: what the class believed, the right answer, what to say, who.
+fn point_view(
+    rank: usize,
+    point: &Point,
+    paper: &Paper,
+    c: &'static CorrectTexts,
+    lang: Lang,
+    on_action: EventHandler<ReportAction>,
+) -> Element {
+    let Some(question) = paper.question(&point.question) else {
+        return rsx! {};
+    };
+    let formulas = preview::formulas(&preview::correction_texts(question));
+    let cause = cause_line(point, paper, &formulas, c);
+    let right: Vec<String> = question
+        .options
+        .iter()
+        .filter(|o| o.is_correct)
+        .map(|o| markdown::inline(&o.text, &formulas))
+        .collect();
+    let right = fill_quoted(
+        c.lesson_right[usize::from(right.len() > 1)],
+        &[],
+        &[("options", right.join(c.quote_join))],
+    );
+    let say = lesson::to_say(question, &point.cause).map(|text| markdown::inline(text, &formulas));
+    let course = lesson::revise(paper, question).to_string();
+    let who = point.students();
+    let names_title = fill(c.lesson_names, &[("n", who.len().to_string())]);
+    let names = who.join(", ");
+    let share = pct(point.missed.len() as f64 / point.asked.max(1) as f64);
+    let name = question_name(paper, &point.question, lang);
+    let id = point.question.clone();
+    rsx! {
+        article { class: "card lesson-point", "aria-label": "{name}",
+            span { class: "lesson-rank", "aria-hidden": "true", "{rank}" }
+            div { class: "lesson-body",
+                p { class: "lesson-cause", {sentence_view(cause)} }
+                div { class: "lesson-share", "aria-hidden": "true", style: "--share: {share}%" }
+                div { class: "lesson-statement", {statement_view(question, &formulas)} }
+                p { class: "lesson-right", Glyph { icon: Icon::Check } " " {sentence_view(right)} }
+                if let Some(say) = say { p { strong { "{c.lesson_say}" } " " span { dangerous_inner_html: "{say}" } } }
+                if !course.is_empty() { p { class: "muted small-text", "{c.lesson_course} {course}" } }
+                div { class: "lesson-foot",
+                    details { summary { "{names_title}" } p { "{names}" } }
+                    IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(id.clone())) }
+                }
+            }
+        }
+    }
+}
+
+/// A key the best students contradict, settled here in one click.
+fn doubt_view(
+    point: &Point,
+    paper: &Paper,
+    c: &'static CorrectTexts,
+    lang: Lang,
+    on_action: EventHandler<ReportAction>,
+) -> Element {
+    let (Some(question), Some(rival)) = (paper.question(&point.question), &point.rival) else {
+        return rsx! {};
+    };
+    let formulas = preview::formulas(&preview::student_texts(question));
+    let key: Vec<String> = question
+        .options
+        .iter()
+        .filter(|o| o.is_correct)
+        .map(|o| markdown::inline(&o.text, &formulas))
+        .collect();
+    let quote = quoted(paper, &formulas, &question.id, rival);
+    let line = fill_quoted(
+        c.doubt_line,
+        &[],
+        &[("key", key.join(c.quote_join)), ("rival", quote.clone())],
+    );
+    let fix = fill_quoted(c.doubt_fix, &[], &[("rival", quote)]);
+    let otherwise = fill(c.doubt_else, &[("n", point.missed.len().to_string())]);
+    let single = question.correct_count() == 1;
+    let rekey = Adjustment::rekey(&question.id, &[rival.as_str()]);
+    let also = Adjustment::accept_also(&question.id, &[rival.as_str()]);
+    let name = question_name(paper, &question.id, lang);
+    let id = question.id.clone();
+    rsx! {
+        article { class: "card lesson-doubt", "aria-label": "{name}",
+            h2 { Glyph { icon: Icon::Warning } " {c.doubt_title}" }
+            div { class: "lesson-statement", {statement_view(question, &formulas)} }
+            p { {sentence_view(line)} }
+            div { class: "actions",
+                if single {
+                    button { class: "primary", onclick: move |_| on_action.call(ReportAction::Decide(rekey.clone())), span { {sentence_view(fix)} } }
+                }
+                button { onclick: move |_| on_action.call(ReportAction::Decide(also.clone())), "{c.doubt_accept}" }
+                IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(id.clone())) }
+            }
+            p { class: "muted small-text", "{otherwise}" }
+        }
+    }
+}
+
 /// The marks counted in bands of 2 points, as bars; the figures read aloud as one sentence.
 fn histogram_view(report: &Report, c: &CorrectTexts) -> Element {
     let bins = report.histogram();
@@ -1041,27 +1190,41 @@ pub fn report_view(
     let small = report
         .small_cohort
         .then(|| fill(c.small_cohort, &[("n", report.students.len().to_string())]));
-    let traps_hint = fill(c.traps_hint, &[("rate", pct(TRAP_RATE))]);
-    // The sections are numbered in the order a teacher acts on them; the copies to look at
-    // closely only show when there are some, and the numbers follow what is shown.
-    let numbered: Vec<String> = {
-        let titles = [
-            (c.reteach_title, true),
-            (c.traps_title, true),
-            (c.review_title, true),
-            (c.questions_title, true),
-            (c.anomalies_title, !anomalies.is_empty()),
-            (c.marks_title, true),
-        ];
-        let mut n = 0;
-        titles
-            .iter()
-            .map(|(title, shown)| {
-                n += usize::from(*shown);
-                format!("{n} · {title}")
-            })
-            .collect()
-    };
+    // The first points in full, the others in one line each, with the confusions of questions
+    // the class otherwise did well on.
+    let (doubts, points): (Vec<&Point>, Vec<&Point>) =
+        report.lesson.iter().partition(|p| p.rival.is_some());
+    let (shown, rest) = points.split_at(points.len().min(LESSON_POINTS));
+    let others: Vec<(Sentence, String)> = rest
+        .iter()
+        .map(|p| {
+            let mut line = vec![Piece::Text(format!(
+                "{} · ",
+                question_name(paper, &p.question, lang)
+            ))];
+            line.extend(cause_line(p, paper, &formulas, c));
+            (line, p.question.clone())
+        })
+        .chain(
+            traps
+                .into_iter()
+                .filter(|(_, q)| !report.lesson.iter().any(|p| p.question == *q)),
+        )
+        .collect();
+    let more = fill(c.lesson_more, &[("n", rest.len().to_string())]);
+    let acquired = lesson::acquired(report)
+        .iter()
+        .map(|th| format!("{} ({} %)", th.title, pct(th.mean_rate)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let held = (!acquired.is_empty()).then(|| fill(c.lesson_acquired, &[("themes", acquired)]));
+    // Something to check in a question besides the key doubts already on top.
+    let to_check = report.findings.iter().any(|f| {
+        matches!(
+            f,
+            Finding::Reported { .. } | Finding::KeyDoubt { rival: None, .. }
+        )
+    });
     // Each question's cells, ready to show: the wrong answer chosen most rendered, D in words.
     type QuestionCells = (
         QuestionRow,
@@ -1092,7 +1255,34 @@ pub fn report_view(
     let sort_marks_by =
         EventHandler::new(move |column| on_action.call(ReportAction::SortMarks(column)));
     rsx! {
+        {decisions_view(report, paper, &view.before, true, c, lang, on_action)}
+        for point in doubts { {doubt_view(point, paper, c, lang, on_action)} }
+        section { class: "lesson",
+            h2 { "{c.lesson_title}" }
+            if shown.is_empty() {
+                p { class: "ok-note", Glyph { icon: Icon::Check } " {c.lesson_none}" }
+            } else {
+                p { class: "muted small-text", "{c.lesson_rule}" }
+            }
+            for (k, point) in shown.iter().enumerate() {
+                {point_view(k + 1, point, paper, c, lang, on_action)}
+            }
+            if let Some(line) = held { p { class: "lesson-acquired", Glyph { icon: Icon::Check } " {line}" } }
+            if !others.is_empty() {
+                details { class: "card finding-group",
+                    summary { "{more}" }
+                    ul {
+                        for (k, (line, question)) in others.into_iter().enumerate() {
+                            li { key: "{k}", {sentence_view(line)} " "
+                                IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         section { class: "card report-head",
+            h2 { "{c.marks_title}" }
             if let Some(summary) = summary { p { class: "big-line", "{summary}" } }
             if let Some(spread) = spread { p { "{spread}" } }
             {histogram_view(report, c)}
@@ -1108,117 +1298,6 @@ pub fn report_view(
                     li { "{legend}" }
                 }
             }
-        }
-        section { class: "card finding-group",
-            h2 { "{numbered[0]}" }
-            if reteach.is_empty() { p { class: "ok-note", "{c.reteach_none}" } }
-            ul {
-                for (k, (line, doubt)) in reteach.into_iter().enumerate() {
-                    li { key: "{k}", "{line}"
-                        if let Some(doubt) = doubt { p { class: "notice warn", "{doubt}" } }
-                    }
-                }
-            }
-            div { class: "table-scroll",
-                table { class: "marks themes",
-                    thead { tr {
-                        for (k, col) in c.themes_columns.iter().enumerate() {
-                            th { key: "{k}", scope: "col", class: if k > 0 { "num" } else { "" }, "{col}" }
-                        }
-                    } }
-                    tbody {
-                        for (k, (title, count, indicative, rate, acquired, fragile, relearn)) in themes.into_iter().enumerate() {
-                            tr { key: "{k}",
-                                th { scope: "row", "{title}" }
-                                td { class: "num", "{count}" if !indicative.is_empty() { br {} span { class: "muted small-text", "{indicative}" } } }
-                                td { class: "num",
-                                    span { class: "meter {rate_class(rate)}", style: "--share: {pct(rate)}%" }
-                                    " {pct(rate)} %"
-                                }
-                                td { class: "num", span { class: "pill ok", "{acquired}" } }
-                                td { class: "num", span { class: "pill part", "{fragile}" } }
-                                td { class: "num", span { class: "pill ko", "{relearn}" } }
-                            }
-                        }
-                    }
-                }
-            }
-            p { class: "muted small-text", "{legend}" }
-        }
-        section { class: "card finding-group",
-            h2 { "{numbered[1]}" }
-            if traps.is_empty() { p { class: if report.small_cohort { "muted" } else { "ok-note" }, "{c.traps_none}" } }
-            ul {
-                for (k, (line, question)) in traps.into_iter().enumerate() {
-                    li { key: "{k}", {sentence_view(line)} " "
-                        IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
-                    }
-                }
-            }
-            p { class: "muted small-text", "{traps_hint}" }
-        }
-        section { class: "card finding-group",
-            h2 { "{numbered[2]}" }
-            {decisions_view(report, paper, &view.before, true, c, lang, on_action)}
-            if review.is_empty() { p { class: "ok-note", "{c.review_none}" } }
-            ul {
-                for (k, (line, question, hint)) in review.into_iter().enumerate() {
-                    li { key: "{k}", title: hint, {sentence_view(line)} " "
-                        IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
-                    }
-                }
-            }
-        }
-        section { class: "card",
-            h2 { "{numbered[3]}" }
-            div { class: "table-scroll",
-                table { class: "marks questions",
-                    thead { tr {
-                        for (k, col) in c.questions_columns.iter().enumerate() {
-                            {sort_header(col, k, view.questions, !matches!(k, 1 | 6 | 7), c, sort_questions_by)}
-                        }
-                        th { scope: "col", span { class: "sr-only", "{c.open_question}" } }
-                    } }
-                    tbody {
-                        for (row, wrong, value, words, class) in question_cells {
-                            tr { key: "{row.id}", class: if row.neutralized { "neutralized" } else { "" },
-                                td { class: "num", "Q{row.number}" }
-                                th { scope: "row", "{row.statement}"
-                                    if row.neutralized { " " span { class: "pill", "{c.neutralized_pill}" } }
-                                }
-                                td { class: "num", span { class: "meter {rate_class(f64::from(row.shares[0]) / 100.0)}", style: "--share: {row.shares[0]}%" } " {row.shares[0]} %" }
-                                td { class: "num", "{row.shares[1]} %" }
-                                td { class: "num", "{row.shares[2]} %" }
-                                td { class: "num", "{row.shares[3]} %" }
-                                td {
-                                    if let Some((html, share)) = wrong {
-                                        span { class: "quoted", dangerous_inner_html: "{html}" }
-                                        " ({share} %)"
-                                    }
-                                }
-                                td { class: "d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
-                                td { class: "num",
-                                    if row.reported > 0 { span { class: "pill report", title: "{c.reported_pill}", Glyph { icon: Icon::Help } " {row.reported}" } }
-                                }
-                                td { class: "row-actions",
-                                    IconButton { icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: { let id = row.id.clone(); move |_| on_action.call(ReportAction::Question(id.clone())) } }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            p { class: "muted small-text", "{c.d_legend}" }
-        }
-        if !anomalies.is_empty() {
-            section { class: "card finding-group",
-                h2 { "{numbered[4]}" }
-                p { class: "muted", "{c.anomalies_hint}" }
-                ul { for (k, line) in anomalies.into_iter().enumerate() { li { key: "{k}", "{line}" } } }
-            }
-        }
-        section { class: "card",
-            h2 { "{numbered[5]}" }
             if !arrangements.is_empty() {
                 div { class: "notice info arrangements",
                     p { Glyph { icon: Icon::Clock } " {c.arrangements_title}" }
@@ -1268,6 +1347,97 @@ pub fn report_view(
                 }
             }
         }
+        if !anomalies.is_empty() {
+            section { class: "card finding-group",
+                h2 { "{c.anomalies_title}" }
+                p { class: "muted", "{c.anomalies_hint}" }
+                ul { for (k, line) in anomalies.into_iter().enumerate() { li { key: "{k}", "{line}" } } }
+            }
+        }
+        details { class: "card finding-group",
+            summary { h2 { "{c.themes_title}" } }
+            ul {
+                for (k, (line, doubt)) in reteach.into_iter().enumerate() {
+                    li { key: "{k}", "{line}"
+                        if let Some(doubt) = doubt { p { class: "notice warn", "{doubt}" } }
+                    }
+                }
+            }
+            div { class: "table-scroll",
+                table { class: "marks themes",
+                    thead { tr {
+                        for (k, col) in c.themes_columns.iter().enumerate() {
+                            th { key: "{k}", scope: "col", class: if k > 0 { "num" } else { "" }, "{col}" }
+                        }
+                    } }
+                    tbody {
+                        for (k, (title, count, indicative, rate, acquired, fragile, relearn)) in themes.into_iter().enumerate() {
+                            tr { key: "{k}",
+                                th { scope: "row", "{title}" }
+                                td { class: "num", "{count}" if !indicative.is_empty() { br {} span { class: "muted small-text", "{indicative}" } } }
+                                td { class: "num",
+                                    span { class: "meter {rate_class(rate)}", style: "--share: {pct(rate)}%" }
+                                    " {pct(rate)} %"
+                                }
+                                td { class: "num", span { class: "pill ok", "{acquired}" } }
+                                td { class: "num", span { class: "pill part", "{fragile}" } }
+                                td { class: "num", span { class: "pill ko", "{relearn}" } }
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "muted small-text", "{legend}" }
+        }
+        details { class: "card finding-group", open: to_check,
+            summary { h2 { "{c.questions_title}" } }
+            if !review.is_empty() { h3 { "{c.review_title}" } }
+            ul {
+                for (k, (line, question, hint)) in review.into_iter().enumerate() {
+                    li { key: "{k}", title: hint, {sentence_view(line)} " "
+                        IconButton { class: "link", icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: move |_| on_action.call(ReportAction::Question(question.clone())) }
+                    }
+                }
+            }
+            div { class: "table-scroll",
+                table { class: "marks questions",
+                    thead { tr {
+                        for (k, col) in c.questions_columns.iter().enumerate() {
+                            {sort_header(col, k, view.questions, !matches!(k, 1 | 6 | 7), c, sort_questions_by)}
+                        }
+                        th { scope: "col", span { class: "sr-only", "{c.open_question}" } }
+                    } }
+                    tbody {
+                        for (row, wrong, value, words, class) in question_cells {
+                            tr { key: "{row.id}", class: if row.neutralized { "neutralized" } else { "" },
+                                td { class: "num", "Q{row.number}" }
+                                th { scope: "row", "{row.statement}"
+                                    if row.neutralized { " " span { class: "pill", "{c.neutralized_pill}" } }
+                                }
+                                td { class: "num", span { class: "meter {rate_class(f64::from(row.shares[0]) / 100.0)}", style: "--share: {row.shares[0]}%" } " {row.shares[0]} %" }
+                                td { class: "num", "{row.shares[1]} %" }
+                                td { class: "num", "{row.shares[2]} %" }
+                                td { class: "num", "{row.shares[3]} %" }
+                                td {
+                                    if let Some((html, share)) = wrong {
+                                        span { class: "quoted", dangerous_inner_html: "{html}" }
+                                        " ({share} %)"
+                                    }
+                                }
+                                td { class: "d {class}", if !value.is_empty() { "{value} " } span { class: "small-text", "{words}" } }
+                                td { class: "num",
+                                    if row.reported > 0 { span { class: "pill report", title: "{c.reported_pill}", Glyph { icon: Icon::Help } " {row.reported}" } }
+                                }
+                                td { class: "row-actions",
+                                    IconButton { icon: Icon::Chart, label: c.open_question, tip: c.tip_open_question, shown: true, onclick: { let id = row.id.clone(); move |_| on_action.call(ReportAction::Question(id.clone())) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "muted small-text", "{c.d_legend}" }
+        }
     }
 }
 
@@ -1300,24 +1470,7 @@ pub fn question_view(
         .map_or(0, |i| i + 1);
     let texts = preview::student_texts(question);
     let formulas = preview::formulas(&texts);
-    let tokens = preview::tokens(question);
-    let mut code_index = 0;
-    let body: Vec<Element> = question
-        .body
-        .iter()
-        .filter_map(|block| match block {
-            Block::Text(text) => {
-                let html = markdown::block(text, &formulas);
-                Some(rsx! { div { class: "prose", dangerous_inner_html: "{html}" } })
-            }
-            Block::Code(code) => {
-                let tok = tokens.get(code_index);
-                code_index += 1;
-                Some(render::code_block(code, tok))
-            }
-            Block::Media(_) => None,
-        })
-        .collect();
+    let body = statement_view(question, &formulas);
     // The key in force: a corrected key shows as the copies were marked.
     let (key, applied) = decision::apply(paper, &report.adjustments);
     let in_force = key.question(id).unwrap_or(question);
@@ -1413,7 +1566,7 @@ pub fn question_view(
     rsx! {
         section { class: "card question-page",
             h1 { "{title}" }
-            for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
+            {body}
             p { "{figures}" }
             if let Some((line, class)) = d_line { p { class: "d {class}", title: "{c.glossary[0]}", "{line}" } }
             if let Some(line) = reported { p { class: "notice report", Glyph { icon: Icon::Help } " {line}" } }
@@ -1635,28 +1788,8 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
         .iter()
         .map(|m| {
             let q = &m.question;
-            let tokens = preview::tokens(q);
-            let mut texts = preview::student_texts(q);
-            texts.extend(q.options.iter().map(|o| o.explanation.as_str()));
-            texts.push(q.rule.as_str());
-            let formulas = preview::formulas(&texts);
-            let mut code_index = 0;
-            let body: Vec<Element> = q
-                .body
-                .iter()
-                .filter_map(|block| match block {
-                    Block::Text(text) => {
-                        let html = markdown::block(text, &formulas);
-                        Some(rsx! { div { class: "prose", dangerous_inner_html: "{html}" } })
-                    }
-                    Block::Code(code) => {
-                        let tok = tokens.get(code_index);
-                        code_index += 1;
-                        Some(render::code_block(code, tok))
-                    }
-                    Block::Media(_) => None,
-                })
-                .collect();
+            let formulas = preview::formulas(&preview::correction_texts(q));
+            let body = statement_view(q, &formulas);
             // What was ticked, the wrong ones marked, then on a line of its own what was missed:
             // a forgotten answer is never read as one the student gave.
             let chosen: Vec<(String, &'static str, &'static str)> = m
@@ -1711,7 +1844,7 @@ pub fn sheet_view(sheet: &RevisionSheet, t: &'static Texts, lang: Lang) -> Eleme
             rsx! {
                 article { class: "mistake",
                     p { class: "mistake-number", strong { "Q{number}" } }
-                    for (k, element) in body.into_iter().enumerate() { div { key: "{k}", {element} } }
+                    {body}
                     if chosen.is_empty() {
                         p { em { "{c.sheet_blank}" } }
                     } else {
@@ -1804,6 +1937,7 @@ fn refusal_text(refusal: Refusal, c: &CorrectTexts) -> &'static str {
         Refusal::NotYours => c.refused_not_yours,
         Refusal::AlreadyIn => c.refused_already_in,
         Refusal::Damaged => c.refused_damaged,
+        Refusal::NoCopy => c.refused_no_copy,
     }
 }
 
@@ -1959,6 +2093,9 @@ pub fn CorrectSpace(
     } else {
         fill(c.copies_in, &[("n", copies.to_string())])
     };
+    let files_open =
+        counted == 0 || !refused.is_empty() || waiting > 0 || foreign > 0 || !others.is_empty();
+    let files_line = [package_line.as_deref().unwrap_or_default(), &copies_line].join(" · ");
     let before: Vec<Effect> = state.effects();
     let current = page();
     let sheet = match (&report, &current) {
@@ -2031,8 +2168,14 @@ pub fn CorrectSpace(
 
     rsx! {
         div { class: "correct-space",
-            if !sample { IdentityCard { identity, t } }
-            section { class: "card",
+            // Only when copies wait for a key: otherwise there is nothing to ask.
+            if !sample && identity.read().is_none() && (waiting > 0 || foreign > 0) { IdentityCard { identity, needed: true, t } }
+            // Once the class is in, its analysis comes first: the files fold away, unless one of
+            // them asks for something.
+            details { class: "card files-card", open: files_open,
+                summary { strong { "{c.files_title}" }
+                    if !files_open { span { class: "muted", " {files_line}" } }
+                }
                 p { "{c.intro}" }
                 div { class: "actions",
                     label { class: "file",
@@ -2052,7 +2195,7 @@ pub fn CorrectSpace(
                     }
                     label { class: "file",
                         "{c.add_copies}"
-                        input { r#type: "file", accept: ".mcqres", multiple: true, class: "sr-only",
+                        input { r#type: "file", accept: ".mcqres,.zip,.txt", multiple: true, class: "sr-only",
                             onchange: move |e: FormEvent| async move {
                                 for file in e.files() {
                                     if let Ok(bytes) = file.read_bytes().await {

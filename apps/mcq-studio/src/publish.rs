@@ -1,5 +1,6 @@
-//! The Publish space: the teacher's key, how students take the paper, what still deserves a
-//! look, the package and its sheets, and the paper to print.
+//! The Publish space: how students take the paper (in a room opened here, or from a file they
+//! send back), what still deserves a look, the room or the package that comes of it, the paper to
+//! print, and the teacher's key.
 //!
 //! The choices live in `Publishing`, owned by the app, so they survive a visit to another space;
 //! a result made with other choices, or before the paper changed, is greyed and says so.
@@ -14,53 +15,68 @@ use mcq_player::b64;
 use mcq_player::icon::{Glyph, Icon, IconButton};
 use mcq_publish::{Mode, Published, RoomSheet, TeacherSheet};
 
-use crate::correction::KeptPaper;
+use crate::correction::{Correction, KeptPaper};
 use crate::identity::IdentityCard;
 use crate::paper_sheet::{PAPER_KEY, PAPER_SHEET, paper_sheets};
 use crate::platform;
+use crate::room::{self, Live, RoomPanel};
 use crate::sheets::{ROOM_SHEET, TEACHER_SHEET, mode_badge, room_sheet, teacher_sheet};
 use crate::state::{self, Space, Studio};
 use crate::texts::{Texts, fill};
 
-/// How students take the paper. Both codes are opt-in: each adds a step for the teacher and the
-/// students.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How the paper reaches the students and their copies come back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// In class: this computer serves the paper, the copies arrive by themselves (`crate::room`).
+    Room,
+    /// At a distance: a link or a file to send, a copy to send back.
+    File,
+}
+
+/// How students take the paper. The opening code is opt-in: it adds a step for everyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choices {
+    pub way: Way,
     pub practice: bool,
     pub opening_code: bool,
     pub end_code: bool,
 }
 
-impl Choices {
-    pub fn mode(self) -> Mode {
-        if self.practice {
-            Mode::Practice
-        } else {
-            Mode::Exam {
-                opening_code: self.opening_code,
-                end_code: self.end_code,
-            }
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            way: if crate::host::CAN_HOST {
+                Way::Room
+            } else {
+                Way::File
+            },
+            practice: false,
+            opening_code: false,
+            // On, since a paper published without it can never show its correction to students.
+            end_code: true,
         }
-    }
-
-    /// "Exam · opening code · end code", as the recap above Publish says it.
-    pub fn recap(self, t: &Texts) -> String {
-        if self.practice {
-            return format!("{} · {}", t.mode_practice_short, t.recap_no_code);
-        }
-        let mut parts = vec![t.mode_exam_short];
-        if self.opening_code {
-            parts.push(t.with_opening_code);
-        }
-        if self.end_code {
-            parts.push(t.with_end_code);
-        }
-        if parts.len() == 1 {
-            parts.push(t.recap_no_code);
-        }
-        parts.join(" · ")
     }
 }
+
+impl Choices {
+    pub fn mode(self) -> Mode {
+        match (self.practice, self.way) {
+            (true, _) => Mode::Practice,
+            // The room opens the paper and the correction itself: no code to give anyone.
+            (false, Way::Room) => Mode::Exam {
+                opening_code: false,
+                end_code: true,
+            },
+            (false, Way::File) => Mode::Exam {
+                opening_code: self.opening_code,
+                end_code: self.end_code,
+            },
+        }
+    }
+}
+
+/// Where students open a paper sent by link or by file.
+const PLAYER_URL: &str = "https://mickaelmancini.com/mcq-advanced/player/";
 
 /// The Publish space's state, kept by the app across spaces.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -151,6 +167,8 @@ pub fn PublishSpace(
     studio: Signal<Studio>,
     identity: Signal<Option<Rc<Identity>>>,
     done: Signal<Option<Rc<Done>>>,
+    live: Signal<Option<Live>>,
+    correction: Signal<Correction>,
     publishing: Signal<Publishing>,
     t: &'static Texts,
 ) -> Element {
@@ -170,14 +188,20 @@ pub fn PublishSpace(
         let s = studio.read();
         state::questions_with_advice(&s.project.paper, &s.issues())
     };
-    let no_identity = identity.read().is_none();
+    let mut needs_key = use_signal(|| false);
+    let mut link_copied = use_signal(|| false);
 
     let publish = move |_| async move {
-        let Some(teacher) = identity.read().clone() else {
-            return;
-        };
         busy.set(true);
         platform::next_frame().await;
+        let Some(teacher) = crate::identity::for_publishing(identity).await else {
+            needs_key.set(true);
+            busy.set(false);
+            platform::scroll_into_view("key");
+            return;
+        };
+        needs_key.set(false);
+        link_copied.set(false);
         let choices = publishing.peek().choices;
         let s = studio.read();
         let result = mcq_publish::publish(
@@ -196,6 +220,21 @@ pub fn PublishSpace(
         );
         let mut kept = None;
         match result {
+            Ok(published) if choices.way == Way::Room => {
+                let title = s.project.paper.title.clone();
+                match room::open(&published.package, &title, &teacher, live, correction, t) {
+                    Ok(()) => {
+                        kept = Some(KeptPaper {
+                            file_name: package_file_name(&s, choices.practice, t),
+                            title,
+                            package: published.package,
+                        });
+                        done.set(None);
+                        error.set(None);
+                    }
+                    Err(why) => error.set(Some(why)),
+                }
+            }
             Ok(published) => {
                 let file_name = package_file_name(&s, choices.practice, t);
                 platform::download(&file_name, &b64::encode(&published.package));
@@ -222,7 +261,10 @@ pub fn PublishSpace(
         busy.set(false);
         if kept.is_some() {
             // On a tablet the result is below the fold: bring it into view.
-            platform::scroll_into_view("publish-result");
+            platform::scroll_into_view(match choices.way {
+                Way::Room => "room",
+                Way::File => "publish-result",
+            });
         }
         // Correct opens on it next time, even after the browser was closed.
         if let Some(kept) = kept {
@@ -232,13 +274,16 @@ pub fn PublishSpace(
 
     // After a reload nothing was published in this session: the last publication kept in this
     // browser still gives back its end code, so the teacher does not have to look for it.
-    let earlier = use_resource(|| async {
+    let in_room = use_memo(move || live.read().is_some());
+    let earlier = use_resource(move || async move {
+        // Asked again when a room closes: its paper is the last one then.
+        let _ = in_room();
         platform::kept_published()
             .await
             .and_then(|text| KeptPaper::decode(&text))
     });
     let last = done.read().clone();
-    let earlier = if last.is_none() {
+    let earlier = if last.is_none() && !in_room() {
         earlier.read().clone().flatten()
     } else {
         None
@@ -250,14 +295,31 @@ pub fn PublishSpace(
     rsx! {
         div { class: "publish",
             if blocking > 0 { p { class: "notice warn", role: "alert", "{t.publish_blocked} ({blocking})" } }
-            IdentityCard { identity, t }
+            if in_room() {
+                RoomPanel { live, studio, question_count: studio.read().project.paper.questions.len(), t }
+            }
+            if !in_room() {
             section { class: "card",
                 h2 { "{t.mode}" }
-                label { class: "check",
-                    input { r#type: "radio", name: "mode", checked: !choices.practice, onchange: move |_| choose(|c, v| c.practice = v, false) }
-                    "{t.mode_exam}"
+                div { class: "ways", role: "radiogroup", "aria-label": "{t.mode}",
+                    for (way, icon, name, help) in [
+                        (Way::Room, Icon::Phone, t.way_room, if crate::host::CAN_HOST { t.way_room_help } else { t.way_room_elsewhere }),
+                        (Way::File, Icon::Send, t.way_file, t.way_file_help),
+                    ] {
+                        label { key: "{name}", class: if choices.way == way { "way chosen" } else { "way" },
+                            input { r#type: "radio", name: "way", checked: choices.way == way,
+                                disabled: way == Way::Room && !crate::host::CAN_HOST,
+                                onchange: move |_| publishing.write().choices.way = way }
+                            Glyph { icon }
+                            span { class: "way-text", strong { "{name}" } span { class: "muted", "{help}" } }
+                        }
+                    }
                 }
-                if !choices.practice {
+                label { class: "check",
+                    input { r#type: "checkbox", checked: choices.practice, onchange: move |e: FormEvent| choose(|c, v| c.practice = v, e.checked()) }
+                    "{t.mode_practice}"
+                }
+                if !choices.practice && choices.way == Way::File {
                     label { class: "check indent",
                         input { r#type: "checkbox", checked: choices.opening_code, onchange: move |e: FormEvent| choose(|c, v| c.opening_code = v, e.checked()) }
                         Glyph { icon: Icon::Key }
@@ -273,10 +335,6 @@ pub fn PublishSpace(
                     if choices.opening_code || choices.end_code {
                         p { class: "muted indent", Glyph { icon: Icon::Info } " {t.code_on_publish}" }
                     }
-                }
-                label { class: "check",
-                    input { r#type: "radio", name: "mode", checked: choices.practice, onchange: move |_| choose(|c, v| c.practice = v, true) }
-                    "{t.mode_practice}"
                 }
                 if blocking == 0 && !found.is_empty() {
                     div { class: "publish-findings",
@@ -311,28 +369,56 @@ pub fn PublishSpace(
                 if blocking == 0 && advised > 0 {
                     p { class: "muted", Glyph { icon: Icon::Info } " " {fill(t.publish_advice, &[("n", advised.to_string())])} }
                 }
-                p { class: "publish-recap", {fill(t.publish_recap, &[("what", choices.recap(t))])} }
                 // A decisive action: the word stays, the icon only echoes the Publish space.
                 button {
                     class: "primary",
                     "data-icon": "text",
-                    disabled: busy() || blocking > 0 || no_identity,
-                    "aria-describedby": if no_identity { "publish-why" } else { "" },
+                    disabled: busy() || blocking > 0,
                     onclick: publish,
-                    Glyph { icon: Icon::Send }
-                    "{t.publish}"
+                    if choices.way == Way::Room {
+                        Glyph { icon: Icon::Phone }
+                        "{t.open_room}"
+                    } else {
+                        Glyph { icon: Icon::Send }
+                        "{t.publish}"
+                    }
                 }
-                if no_identity { p { id: "publish-why", class: "muted", "{t.publish_needs_identity}" } }
+                if needs_key() { p { class: "error", role: "alert", "{t.publish_needs_identity}" } }
                 if busy() { p { class: "muted", role: "status", "{t.working}" } }
                 if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
             }
             if let Some(kept) = earlier {
                 section { id: "publish-earlier", class: "card",
                     h2 { "{t.earlier_title}" }
-                    p { "{t.published} " strong { class: "mono", "{kept.file_name}" } }
+                    p { strong { "{kept.title}" } }
+                    if crate::host::CAN_HOST {
+                        div { class: "actions",
+                            button { disabled: busy(),
+                                onclick: {
+                                    let kept = kept.clone();
+                                    move |_| {
+                                        let kept = kept.clone();
+                                        async move {
+                                            let Some(teacher) = crate::identity::for_publishing(identity).await else {
+                                                needs_key.set(true);
+                                                return;
+                                            };
+                                            match room::open(&kept.package, &kept.title, &teacher, live, correction, t) {
+                                                Ok(()) => error.set(None),
+                                                Err(why) => error.set(Some(why)),
+                                            }
+                                        }
+                                    }
+                                },
+                                "{t.reopen_room}"
+                            }
+                        }
+                        p { class: "muted", "{t.reopen_room_help}" }
+                    }
                     crate::sheets::PackageCodes { package: Rc::<[u8]>::from(kept.package.as_slice()), identity, t }
                     p { class: "muted", "{t.earlier_hint}" }
                 }
+            }
             }
             if let Some(last) = last {
                 section { id: "publish-result", class: if stale.is_some() { "card result stale" } else { "card result" },
@@ -366,6 +452,20 @@ pub fn PublishSpace(
                             } }
                         }
                         h2 { "{t.distribute_title}" }
+                        if let Some(link) = mcq_player::sealed_text::paper_link(PLAYER_URL, &last.published.package) {
+                            div { class: "paper-link",
+                                p { "{t.link_help}" }
+                                button { class: "primary",
+                                    onclick: move |_| {
+                                        let link = link.clone();
+                                        async move { link_copied.set(platform::copy_text(&link).await); }
+                                    },
+                                    Glyph { icon: Icon::Copy }
+                                    "{t.copy_link}"
+                                }
+                                if link_copied() { span { class: "muted", role: "status", " {t.link_copied}" } }
+                            }
+                        }
                         ol {
                             for (k, step) in t.distribute_steps.iter().enumerate() {
                                 if k != 2 || last.published.opening_code.is_some() {
@@ -398,6 +498,7 @@ pub fn PublishSpace(
             if paper_shown {
                 {paper_sheets(&studio.read(), t)}
             }
+            div { id: "key", IdentityCard { identity, needed: needs_key(), t } }
         }
     }
 }

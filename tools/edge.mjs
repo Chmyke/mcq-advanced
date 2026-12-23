@@ -25,16 +25,53 @@ export async function launch(width, height) {
     '--hide-scrollbars', '--force-color-profile=srgb', `--window-size=${width},${height}`, 'about:blank',
   ], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  // A busy computer can take many seconds to start it; the file exists before its port is in it.
+  const readPort = () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] : '');
+  for (let i = 0; i < 400 && !readPort(); i++) await sleep(100);
+  const port = readPort();
+  if (!port) throw new Error('Microsoft Edge did not start within 40 seconds.');
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const page = targets.find((t) => t.type === 'page');
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  const { socket, send, dialogs } = await connect(page.webSocketDebuggerUrl);
+  const close = async () => {
+    // Asked to close, Edge stops its helpers too, which would otherwise keep the profile locked.
+    const gone = new Promise((ok) => edge.once('exit', ok));
+    send('Browser.close').catch(() => {});
+    await Promise.race([gone, sleep(5000)]);
+    socket.close();
+    edge.kill();
+    // A leftover temporary profile is never the verdict of a check.
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.error(`Temporary Edge profile left in ${profile}: ${error.code}`);
+    }
+  };
+  // Another person at another device: a page of its own that shares no storage with the others.
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  let browser;
+  const visitor = async () => {
+    browser ??= connect(webSocketDebuggerUrl);
+    const { send: ask } = await browser;
+    const { browserContextId } = await ask('Target.createBrowserContext');
+    const { targetId } = await ask('Target.createTarget', { url: 'about:blank', browserContextId });
+    const own = await connect(`ws://127.0.0.1:${port}/devtools/page/${targetId}`);
+    const leave = async () => {
+      own.socket.close();
+      await ask('Target.disposeBrowserContext', { browserContextId });
+    };
+    return { send: own.send, leave };
+  };
+  return { send, close, dialogs, visitor };
+}
+
+// A DevTools connection. A script never waits on a page's own dialog (leave the page?, confirm):
+// each is accepted and counted.
+async function connect(url) {
+  const socket = new WebSocket(url);
   await new Promise((ok, ko) => { socket.onopen = ok; socket.onerror = ko; });
   let next = 0;
   const waiting = new Map();
-  // A script never waits on a page's own dialog (leave the page?, confirm): each is accepted
-  // and counted.
   let dialogs = 0;
   socket.onmessage = (event) => {
     const message = JSON.parse(event.data);
@@ -54,13 +91,7 @@ export async function launch(width, height) {
     waiting.set(id, { ok, ko });
     socket.send(JSON.stringify({ id, method, params }));
   });
-  const close = async () => {
-    socket.close();
-    edge.kill();
-    await sleep(300);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  };
-  return { send, close, dialogs: () => dialogs };
+  return { socket, send, dialogs: () => dialogs };
 }
 
 const TYPES = {

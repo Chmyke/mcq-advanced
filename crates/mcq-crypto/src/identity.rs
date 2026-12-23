@@ -73,6 +73,7 @@ impl CodeRole {
 }
 
 /// The full identity. Never leaves the teacher's device unlocked.
+#[derive(Clone)]
 pub struct Identity {
     signing: SigningKey,
     seal_secret: Zeroizing<[u8; 32]>,

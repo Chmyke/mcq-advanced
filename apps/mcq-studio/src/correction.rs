@@ -6,14 +6,16 @@
 //! keeping it on the device exposes nothing. Several versions of a paper can be in at once (a
 //! paper published again after a correction): the copies are marked with the one they answer.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use mcq_analysis::sheet::{RevisionSheet, revision_sheet};
 use mcq_analysis::timeline::{Timeline, timeline_with};
 use mcq_analysis::{Adjustment, Copy, Decision, Report, analyse_with};
 use mcq_crypto::{Error, Identity, KeyUnlock};
+use mcq_edit::qcmz;
 use mcq_model::Paper;
-use mcq_player::b64;
+use mcq_player::{b64, sealed_text};
 
 /// What a decision on a question changed: the class mean before it, and the marks it moved.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +82,8 @@ pub enum Refusal {
     AlreadyIn,
     /// A damaged or forged file.
     Damaged,
+    /// An archive or a text that holds no copy.
+    NoCopy,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -104,6 +108,9 @@ pub struct Correction {
     /// The sample class: opened with the public sample identity, never kept in the browser, and
     /// no identity card to show.
     pub sample: bool,
+    /// The paper of the exam room: the analysis is about it alone, whatever other copies are in,
+    /// until a file is added by hand.
+    focus: Option<[u8; 16]>,
     /// The session kept in the browser was read back (or there was none): from then on, every
     /// change is kept.
     pub restored: bool,
@@ -157,8 +164,37 @@ impl Correction {
         self.refused.clear();
     }
 
-    /// Takes a dropped or chosen file: a package (`.mcqpack`) or a copy (`.mcqres`).
+    /// The paper the analysis is about from now on.
+    pub fn focus(&mut self, paper_id: [u8; 16]) {
+        self.focus = Some(paper_id);
+        self.settle();
+    }
+
+    /// A copy the exam room received: one already in is nothing to tell.
+    pub fn collect(&mut self, name: &str, bytes: Vec<u8>, identity: Option<&Identity>) {
+        match identity {
+            Some(identity) => {
+                self.open(name, bytes, identity);
+            }
+            None => self.pending.push((name.to_string(), bytes)),
+        }
+    }
+
+    /// Takes a dropped or chosen file: a package (`.mcqpack`), a copy (`.mcqres`), or copies
+    /// together: a `.zip` as school platforms make them, or text pasted from messages.
     pub fn add_file(&mut self, name: &str, bytes: Vec<u8>, identity: Option<&Identity>) {
+        if let Some(files) = unpack(name, &bytes) {
+            if files.is_empty() {
+                self.refused.push((name.to_string(), Refusal::NoCopy));
+            }
+            for (name, bytes) in files {
+                self.add_file(&name, bytes, identity);
+            }
+            return;
+        }
+        if is_copy(&bytes) {
+            self.focus = None;
+        }
         match identity {
             Some(identity) => {
                 if let Some((refusal, _)) = self.open(name, bytes, identity) {
@@ -271,6 +307,21 @@ impl Correction {
                     Some((Refusal::AlreadyIn, bytes))
                 }
                 Ok((submission, copy_id)) => {
+                    // One attempt received twice (a room's draft then the copy, a file saved
+                    // again) stays one student: the version that goes furthest is kept.
+                    let twin = self
+                        .copies
+                        .iter()
+                        .position(|c| mcq_analysis::same_attempt(&c.submission, &submission));
+                    if let Some(k) = twin {
+                        let old = &self.copies[k];
+                        if old.submission.log.len() >= submission.log.len() {
+                            return Some((Refusal::AlreadyIn, bytes));
+                        }
+                        let old_id = old.copy_id.clone();
+                        self.sealed.retain(|(id, _, _)| *id != old_id);
+                        self.copies.remove(k);
+                    }
                     self.sealed
                         .push((copy_id.clone(), name.to_string(), Rc::from(bytes)));
                     self.copies.push(Copy {
@@ -313,6 +364,15 @@ impl Correction {
         let Some(current) = self.package.as_ref() else {
             return;
         };
+        if let Some(paper_id) = self.focus {
+            if current.paper_id != paper_id
+                && let Some(k) = self.others.iter().position(|p| p.paper_id == paper_id)
+            {
+                let chosen = self.others.remove(k);
+                self.others.extend(self.package.replace(chosen));
+            }
+            return;
+        }
         let mut best = self.copies_for(current.paper_id);
         let mut pick = None;
         for (k, other) in self.others.iter().enumerate() {
@@ -347,14 +407,22 @@ impl Correction {
     /// The analysis, once a package and at least one copy are in.
     pub fn report(&self) -> Option<Report> {
         let package = self.package.as_ref()?;
-        (!self.copies.is_empty()).then(|| {
-            analyse_with(
-                &package.key,
-                package.paper_id,
-                &self.copies,
-                &self.adjustments,
-            )
-        })
+        let copies = self.counted();
+        (!copies.is_empty())
+            .then(|| analyse_with(&package.key, package.paper_id, &copies, &self.adjustments))
+    }
+
+    /// The copies the analysis reads: all of them, or the room's alone.
+    fn counted(&self) -> Cow<'_, [Copy]> {
+        match self.focus {
+            Some(paper_id) => self
+                .copies
+                .iter()
+                .filter(|c| c.submission.paper_id == paper_id)
+                .cloned()
+                .collect(),
+            None => Cow::Borrowed(&self.copies),
+        }
     }
 
     /// Records a decision about a question, replacing any earlier one on it.
@@ -386,7 +454,7 @@ impl Correction {
         Some(analyse_with(
             &package.key,
             package.paper_id,
-            &self.copies,
+            &self.counted(),
             &others,
         ))
     }
@@ -475,6 +543,9 @@ impl Correction {
         if lines.is_empty() {
             return String::new();
         }
+        if let Some(paper_id) = self.focus {
+            lines.push(format!("P\t{}", b64::encode(&paper_id)));
+        }
         lines.insert(0, SESSION_HEADER.to_string());
         lines.join("\n")
     }
@@ -491,6 +562,8 @@ impl Correction {
         }
         let before = self.refused.len();
         let mut decisions = Vec::new();
+        // A room opened since then has the last word.
+        let mut focus = self.focus;
         let text = |field: &str| b64::decode(field).and_then(|b| String::from_utf8(b).ok());
         for line in lines {
             let fields: Vec<&str> = line.split('\t').collect();
@@ -502,6 +575,9 @@ impl Correction {
                             None => self.add_file(&name, bytes, None),
                         }
                     }
+                }
+                ["P", paper] => {
+                    focus = b64::decode(paper).and_then(|id| id.try_into().ok());
                 }
                 ["D", kind, question, options] => {
                     let Some(question) = text(question) else {
@@ -523,6 +599,8 @@ impl Correction {
                 _ => {}
             }
         }
+        self.focus = self.focus.or(focus);
+        self.settle();
         // A copy already in came back with the session: nothing to tell.
         let mut k = before;
         while k < self.refused.len() {
@@ -547,7 +625,40 @@ fn is_copy(bytes: &[u8]) -> bool {
 }
 
 /// True for the files the Correct space takes.
-pub fn is_correction_file(name: &str) -> bool {
+pub fn is_correction_file(name: &str, bytes: &[u8]) -> bool {
     let name = name.to_ascii_lowercase();
-    name.ends_with(".mcqpack") || name.ends_with(".mcqres")
+    // An archive or a text is one when it holds a copy: a paper's folder comes as a zip too.
+    name.ends_with(".mcqpack")
+        || name.ends_with(".mcqres")
+        || unpack(&name, bytes).is_some_and(|files| !files.is_empty())
+}
+
+/// The copies held together by one file, or `None` for a file that is itself a package or a copy
+/// (or neither, which its name then tells).
+fn unpack(name: &str, bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    if bytes.starts_with(b"PK\x03\x04") {
+        return Some(
+            qcmz::unzip(bytes)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, bytes)| is_package(bytes) || is_copy(bytes))
+                .collect(),
+        );
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !sealed_text::holds(text) {
+        return None;
+    }
+    // One cut short goes on as a damaged copy, so the teacher is told.
+    let copies = sealed_text::find(text).into_iter().enumerate();
+    Some(
+        copies
+            .map(|(k, bytes)| {
+                (
+                    format!("{name} ({})", k + 1),
+                    bytes.unwrap_or_else(|| b"MCQR".to_vec()),
+                )
+            })
+            .collect(),
+    )
 }

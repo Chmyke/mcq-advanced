@@ -27,6 +27,7 @@ mcq-edit = { path = "crates/mcq-edit" }
 mcq-publish = { path = "crates/mcq-publish" }
 mcq-analysis = { path = "crates/mcq-analysis" }
 mcq-convert = { path = "crates/mcq-convert" }
+mcq-room = { path = "crates/mcq-room" }
 # Players only read formulas; the tools that publish add `features = ["convert"]`.
 mcq-math = { path = "crates/mcq-math", default-features = false }
 

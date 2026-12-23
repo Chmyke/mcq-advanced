@@ -249,28 +249,36 @@ fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
             .unwrap_or_else(|| panic!("{needle}: {html}"))
     };
     let order = [
-        at("1 · À réenseigner"),
-        at("2 · Idées fausses partagées"),
-        at("3 · Questions à revoir"),
-        at("4 · Toutes les questions"),
-        at("5 · Copies à regarder de près"),
-        at("6 · Notes"),
+        at("Vérifiez d&#39;abord votre corrigé"),
+        at("À réexpliquer"),
+        at(">Notes<"),
+        at("Copies à regarder de près"),
+        at("Par thème"),
+        at("Toutes les questions"),
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    assert_eq!(
+        html.matches("class=\"card lesson-point\"").count(),
+        3,
+        "what fits in ten seconds: {html}"
+    );
     assert!(html.contains("Pointers : "), "theme to reteach: {html}");
     assert!(
         html.contains(&format!(
-            "de la classe ont choisi {}",
+            " candidats sur 40 ont répondu {}",
             quoted("Choice 3 of arrays-2")
         )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
-            "» · corrigé ou énoncé à vérifier : le quart de la classe qui a le mieux réussi préfère {}",
+            "mais les candidats qui ont le mieux réussi ont choisi {}",
+            quoted("Choice 2 of loops-3")
+        )) && html.contains(&format!(
+            "La bonne réponse est {}",
             quoted("Choice 2 of loops-3")
         )) && !html.contains("loops-3 · "),
-        "the question by its number and statement, never its id: {html}"
+        "the doubtful key and its one click: {html}"
     );
     assert!(html.contains("Q3 « "), "{html}");
     assert!(
@@ -593,13 +601,13 @@ fn quoted_options_show_their_formulas_and_code() {
     let html = report_html(&report, &paper, &[], Lang::Fr);
     let fraction = "<mfrac><mn>5</mn><mn>6</mn></mfrac>";
     let rival = html
-        .find("le mieux réussi préfère «<span class=\"quoted\"><math")
+        .find("le mieux réussi ont choisi «<span class=\"quoted\"><math")
         .unwrap_or_else(|| panic!("formula in the sentence: {html}"));
     assert!(html[rival..].contains(fraction), "{html}");
     // The shared confusion: code rendered, raw HTML from the paper shown as text.
     assert!(
         html.contains(&format!(
-            "ont choisi {}",
+            "ont répondu {}",
             quoted("<code>7</code> &lt;b&gt;")
         )),
         "{html}"
@@ -965,4 +973,103 @@ fn a_flagged_copy_says_why() {
     assert_eq!(concerns(&names[0]), Some(2));
     assert_eq!(concerns(&names[1]), Some(1));
     assert_eq!(concerns(&names[2]), Some(0));
+}
+
+/// The same attempt at two moments: after the first answer, and handed in.
+fn attempt(teacher: &Identity, rng: &mut TestRng, name: &str) -> (Vec<u8>, [Vec<u8>; 3]) {
+    let (package, _) = exam(teacher, rng, &[]);
+    let paper = mcq_crypto::open_answer_key(&package, mcq_crypto::KeyUnlock::Teacher(teacher))
+        .expect("key");
+    let header = mcq_crypto::inspect(&package).expect("header");
+    let mut session = Session::new(&paper, header.paper_id, name);
+    let mut seal = |copy: &Submission| {
+        mcq_crypto::seal_result(&header, copy, rng)
+            .expect("seal")
+            .bytes
+    };
+    let first = session.items[0].option_order[0].clone();
+    session.toggle(&paper, &first);
+    let draft = seal(&session.draft());
+    session.go_to(1);
+    let second = session.items[1].option_order[0].clone();
+    session.toggle(&paper, &second);
+    let copy = session.submit();
+    // Sealed again after a reload: other bytes, the same copy.
+    (package, [draft, seal(&copy), seal(&copy)])
+}
+
+#[test]
+fn one_attempt_received_three_times_is_one_student() {
+    let mut rng = TestRng(31);
+    let teacher = Identity::generate(&mut rng);
+    let (package, [draft, copy, again]) = attempt(&teacher, &mut rng, "Léa Fictive");
+    let mut c = Correction::default();
+    c.add_file("x.mcqpack", package, Some(&teacher));
+    c.collect("Léa.mcqres", draft.clone(), Some(&teacher));
+    assert_eq!(c.copies.len(), 1);
+    c.collect("Léa.mcqres", copy, Some(&teacher));
+    c.collect("Léa.mcqres", again.clone(), Some(&teacher));
+    // Late or out of order, a draft never replaces the copy handed in.
+    c.collect("Léa.mcqres", draft, Some(&teacher));
+    assert_eq!(c.copies.len(), 1);
+    let submit = |c: &Correction| c.copies[0].submission.log.last().map(|e| e.kind);
+    assert_eq!(submit(&c), Some(LogKind::Submit));
+    assert!(c.refused.is_empty(), "{:?}", c.refused);
+    // Added by hand, the double is said.
+    c.add_file("again.mcqres", again, Some(&teacher));
+    assert_eq!(c.refused.last().map(|r| r.1), Some(Refusal::AlreadyIn));
+}
+
+#[test]
+fn copies_come_in_a_zip_or_pasted_together() {
+    let mut rng = TestRng(32);
+    let teacher = Identity::generate(&mut rng);
+    let (package, copies) = exam(&teacher, &mut rng, &["Ana", "Ben", "Cléo"]);
+    let mut project = mcq_edit::Project::default();
+    project.set_source("---\ntitle: x\n---\n");
+    let mut c = Correction::default();
+    c.add_file("x.mcqpack", package, Some(&teacher));
+
+    let mut text = String::from("Bonjour\n");
+    for (name, copy) in ["Ana", "Ben"].iter().zip(&copies) {
+        text.push_str(&mcq_player::sealed_text::wrap(name, copy));
+    }
+    let cut = mcq_player::sealed_text::wrap("Cléo", &copies[2]);
+    text.push_str(&cut[..90]);
+    assert!(mcq_studio::correction::is_correction_file(
+        "mail.txt",
+        text.as_bytes()
+    ));
+    c.add_file("mail.txt", text.into_bytes(), Some(&teacher));
+    assert_eq!(c.copies.len(), 2);
+    assert_eq!(c.refused.len(), 1, "the copy cut short is told");
+
+    // A paper's own zip is not taken for copies.
+    let paper = mcq_edit::qcmz::export(&project).expect("zip");
+    assert!(!mcq_studio::correction::is_correction_file("x.zip", &paper));
+}
+
+#[test]
+fn the_rooms_paper_is_analysed_alone_and_the_former_class_kept() {
+    let mut rng = TestRng(33);
+    let teacher = Identity::generate(&mut rng);
+    let (old, former) = exam(&teacher, &mut rng, &["Ana", "Ben", "Cléo"]);
+    let (new, now) = exam(&teacher, &mut rng, &["Dan"]);
+    let mut c = Correction::default();
+    c.add_file("old.mcqpack", old, Some(&teacher));
+    for copy in former {
+        c.add_file("old.mcqres", copy, Some(&teacher));
+    }
+    let id = mcq_crypto::inspect(&new).expect("header").paper_id;
+    c.add_file("new.mcqpack", new, Some(&teacher));
+    c.focus(id);
+    c.collect("Dan.mcqres", now[0].clone(), Some(&teacher));
+    let report = c.report().expect("report");
+    assert_eq!(report.students.len(), 1);
+    assert_eq!(report.left_out(), 0);
+    assert_eq!(c.copies.len(), 4);
+    // It stays so after a restart.
+    let mut back = Correction::default();
+    back.restore(&c.session(), Some(&teacher));
+    assert_eq!(back.report().expect("report").students.len(), 1);
 }

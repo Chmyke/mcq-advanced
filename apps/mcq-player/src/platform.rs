@@ -15,6 +15,9 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What ends the key of an attempt's name in an exam room (`crate::room::token`).
+pub const TOKEN_SUFFIX: &str = "-token";
+
 /// A storage key per paper and student, from hex only; the name counts whatever its case,
 /// accents and spaces (`mcq_engine::name_key`).
 pub fn save_key(paper_id: &[u8; 16], student_name: &str) -> String {
@@ -116,7 +119,7 @@ pub fn storage_remove(key: &str) {
         return;
     }
     let _ = document::eval(&format!(
-        "try {{ localStorage.removeItem('{key}'); localStorage.removeItem('{key}-at'); localStorage.removeItem('{key}-out'); }} catch (e) {{}}"
+        "try {{ localStorage.removeItem('{key}'); localStorage.removeItem('{key}-at'); localStorage.removeItem('{key}-out'); localStorage.removeItem('{key}{TOKEN_SUFFIX}'); }} catch (e) {{}}"
     ));
 }
 
@@ -233,12 +236,23 @@ pub async fn browser_language() -> String {
         .unwrap_or_else(|_| "en".to_string())
 }
 
-/// The package named by the page's `?paper=` link, fetched and returned in base 64, or nothing.
-/// The script reads the link itself: nothing from it is spliced into code.
-pub async fn package_from_link() -> Option<Vec<u8>> {
-    const SCRIPT: &str = r#"
-const p = new URLSearchParams(location.search).get('paper');
-if (!p) return '';
+/// The package an exam room serves next to the player (`crate::room`).
+pub async fn package_from_room() -> Option<Vec<u8>> {
+    let script = format!("const p = '{}'; {FETCH_PAPER}", crate::room::PAPER);
+    let text: String = document::eval(&script).join().await.ok()?;
+    crate::b64::decode(&text).filter(|bytes| !bytes.is_empty())
+}
+
+/// The package carried by the link itself, after `#p=` (`crate::sealed_text::paper_link`): no
+/// server ever sees that part of an address.
+pub async fn package_from_hash() -> Option<Vec<u8>> {
+    const SCRIPT: &str = "return new URLSearchParams(location.hash.slice(1)).get('p') || '';";
+    let text: String = document::eval(SCRIPT).join().await.ok()?;
+    crate::sealed_text::from_link(&text)
+}
+
+/// Fetches `p` and returns it in base 64, or nothing.
+const FETCH_PAPER: &str = r#"
 try {
   const r = await fetch(p);
   if (!r.ok) return '';
@@ -248,7 +262,37 @@ try {
   return btoa(s);
 } catch (e) { return ''; }
 "#;
-    let text: String = document::eval(SCRIPT).join().await.ok()?;
+
+/// Puts plain text on the clipboard; false when the browser refuses. The old way covers pages
+/// that are not served over HTTPS, where the clipboard API does not exist.
+pub async fn copy_text(text: &str) -> bool {
+    const SCRIPT: &str = r#"
+const t = await dioxus.recv();
+try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+const a = document.createElement('textarea');
+a.value = t;
+a.style.position = 'fixed';
+document.body.append(a);
+a.select();
+let ok = false;
+try { ok = document.execCommand('copy'); } catch (e) {}
+a.remove();
+return ok;
+"#;
+    let eval = document::eval(SCRIPT);
+    if eval.send(text.to_string()).is_err() {
+        return false;
+    }
+    eval.join::<bool>().await.unwrap_or(false)
+}
+
+/// The package named by the page's `?paper=` link, fetched and returned in base 64, or nothing.
+/// The script reads the link itself: nothing from it is spliced into code.
+pub async fn package_from_link() -> Option<Vec<u8>> {
+    let script = format!(
+        "const p = new URLSearchParams(location.search).get('paper'); if (!p) return ''; {FETCH_PAPER}"
+    );
+    let text: String = document::eval(&script).join().await.ok()?;
     if text.is_empty() {
         return None;
     }
@@ -474,7 +518,7 @@ const beat = () => {
 };
 setInterval(beat, 1000);
 // Leaving or reloading during the exam asks first; the answers stay on the device anyway.
-window.addEventListener('beforeunload', (e) => { if (document.querySelector('.exam')) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (document.querySelector('.exam, .room-sending')) { e.preventDefault(); e.returnValue = ''; } });
 let away = false;
 const leave = () => { if (!away) { away = true; dioxus.send('away'); } };
 const come = () => { if (away) { beat(); away = false; dioxus.send('back'); } };

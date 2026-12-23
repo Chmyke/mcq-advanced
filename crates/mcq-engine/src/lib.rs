@@ -305,6 +305,12 @@ impl Session {
             self.log
                 .push(LogEntry::new(self.elapsed_seconds, LogKind::Submit, "", ""));
         }
+        self.draft()
+    }
+
+    /// The copy as it stands, the exam going on: what the teacher keeps of a student who never
+    /// hands in. Its log has no `Submit`.
+    pub fn draft(&self) -> Submission {
         Submission {
             paper_id: self.paper_id,
             student_name: self.student_name.clone(),

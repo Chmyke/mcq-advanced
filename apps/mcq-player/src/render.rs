@@ -872,6 +872,7 @@ pub fn handed_in_steps(
     t: &'static Texts,
     on_save: EventHandler<()>,
     on_share: EventHandler<()>,
+    on_copy_text: EventHandler<()>,
 ) -> Element {
     let file = [("file", h.file.clone())];
     let first = if !h.saved {
@@ -893,6 +894,8 @@ pub fn handed_in_steps(
                         IconButton { class: "share-copy", icon: Icon::Share, label: t.share_copy, shown: true,
                             onclick: move |_| on_share.call(()) }
                     }
+                    IconButton { class: "copy-as-text", icon: Icon::Copy, label: t.copy_as_text, tip: t.copy_as_text_tip, shown: true,
+                        onclick: move |_| on_copy_text.call(()) }
                 }
                 if let Some(message) = h.message.clone() {
                     p { class: "notice saved-message", role: "status", Glyph { icon: Icon::Check } " {message}" }
@@ -900,6 +903,26 @@ pub fn handed_in_steps(
             }
             li { class: "step", p { "{t.step_send}" } }
             li { class: "step", p { "{t.step_keep}" } }
+        }
+    }
+}
+
+/// Where a copy handed in stands in an exam room: on its way, on the teacher's computer, or
+/// still here, with what the student has to do about it. `over`: the teacher ended the exam.
+pub fn delivery(delivery: crate::room::Delivery, over: bool, t: &'static Texts) -> Element {
+    use crate::room::Delivery;
+    rsx! {
+        div { role: "status", class: if matches!(delivery, Delivery::Sending | Delivery::Offline) { "delivery room-sending" } else { "delivery" },
+            match delivery {
+                Delivery::Sending => rsx! { p { class: "notice", "{t.room_sending}" } },
+                Delivery::Received => rsx! {
+                    p { class: "notice received", Glyph { icon: Icon::Check } strong { " {t.room_received}" } }
+                    p { "{t.room_done}" }
+                },
+                Delivery::Offline => rsx! { p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.room_offline}" } },
+                Delivery::Refused => rsx! { p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.room_refused}" } },
+            }
+            if over { p { class: "muted", "{t.room_over}" } }
         }
     }
 }

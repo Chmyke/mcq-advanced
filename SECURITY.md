@@ -4,13 +4,20 @@ MCQ Advanced is open source, so nothing it protects may depend on hidden code. P
 from keys alone (Kerckhoffs's principle), built from standard primitives with no home-made
 cryptography. This page says what is guaranteed, what is not, and how it works.
 
-**Status:** the cryptographic core, the command line, the student player and the editor are
-released and tested.
-
 ## Reporting a vulnerability
 
 Use GitHub's private vulnerability reporting on this repository ("Security" tab, "Report a
 vulnerability"). Please do not open a public issue for a security problem.
+
+## In short, for a teacher
+
+MCQ Advanced **prevents** reading the paper before you open it, reading the answers during the exam,
+changing a copy once handed in, and copying a neighbour's letters: everyone has their own order.
+
+It **does not prevent** a second phone, a photograph, a web search on another device, or a student
+typing someone else's name. No program running on the student's own device can. It records exits
+from the exam window and identical copies, as reasons to ask a question, never as verdicts. For an
+exam that counts, watch the room, as on paper.
 
 ## What is guaranteed, and what is not
 
@@ -29,6 +36,14 @@ photograph or a memory dump. The guarantees below hold within that limit.
 | Cheating on time | Elapsed time and focus losses are recorded in the copy, **not guaranteed**: without a server, a device's clock can be changed. |
 | Searching the web during the exam | Focus losses are **detected and reported, not prevented**. |
 
+**The exam room.** The Studio serves the sealed package and the player to the local network, over
+plain HTTP: a browser accepts no certificate for a local address without a warning. What travels
+is already sealed: the package is signed and its answers encrypted, each copy is encrypted for the
+teacher's key alone. Someone on the same network could read the questions, as anyone in the room
+can, and someone who controls the network could serve a false page: use a network you trust. The
+room accepts only this package and its copies, writes nowhere but its own folder, and stops with
+the program. Drafts are sealed like copies, so a copy left unfinished is collected as it stands.
+
 Practice packages have no opening code: their answers are readable at once, and the player says so.
 
 The player saves the session after every change in the browser's storage, on the student's own
@@ -37,10 +52,12 @@ without raw HTML, links or remote images, so a paper cannot run code in the play
 
 ## Keys and codes
 
-- **Teacher identity**, created once: an Ed25519 key signs packages, an X25519 key receives
-  copies and answer keys. The identity file is encrypted with the teacher's passphrase
-  (Argon2id, at least 12 characters). **Keep a backup**: without the identity file and its
-  passphrase, copies cannot be read.
+- **Teacher identity**, created by the first publication: an Ed25519 key signs packages, an X25519
+  key receives copies and answer keys. The Studio keeps it on the teacher's computer (the profile
+  of the program, or the browser's storage), **not encrypted**: whoever opens the teacher's session
+  can open the copies, as they could open any of the teacher's files. The backup, the `.mcqid`
+  file, is encrypted with a passphrase (Argon2id, at least 12 characters). **Keep a backup**:
+  without the computer nor the file and its passphrase, copies cannot be read.
 - **Opening code**, optional, generated with the package: 12 symbols of Crockford base 32, such as
   `K7QM-2XWD-9FHA`, 60 random bits. Typing is forgiving: case, dashes and the letters O, I and L
   (read as 0, 1 and 1) do not matter. A teacher can choose a phrase instead (at least 12
@@ -106,4 +123,4 @@ each file and check that it is refused.
 - Give the opening code when the exam starts, not before.
 - Reveal the end code only once every copy has been handed in. Forgot to note it? Load the
   package in the Studio's Correct space with your identity: it shows the code again.
-- Keep the identity file and its passphrase apart, with a backup of the file.
+- Save your key once, from Publish, and keep the file and its passphrase apart.

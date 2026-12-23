@@ -3,6 +3,23 @@
 What a teacher or a student notices in each desktop version. `tools/release-github.ps1` takes the
 section of a version as the notes of its GitHub release, and refuses a version without one.
 
+## Unreleased
+
+- **The exam room.** In class, the Studio opens a room: students scan a code or type an address and
+  take the paper in their browser, on the same network, without internet. Their answers are kept
+  on the teacher's computer as they are given: nobody has a file to save or to send, and a student
+  who leaves early or whose battery dies loses nothing. The teacher sees who is writing and who
+  has handed in, ends the exam, reads the results, and shows the correction on every device.
+- **What to explain again comes first.** Correct opens on three questions at most: what the
+  students believed, how many and who, the right answer, and what to say to them. A key the best
+  students contradict comes before, fixed in one click. Statistics are still there, below.
+- **No key to understand.** The first publication creates it in silence; the Studio offers to save
+  it afterwards. Teachers who have a key keep it.
+- **One program.** MCQ Advanced Candidate is gone: a browser is enough for students.
+- Copies sent by e-mail: Correct takes a zip as it comes and a copy pasted as text, and keeps one
+  copy per attempt, the most complete. A paper can travel in a link.
+- Writing starts with the statement; level, time, rule and reference fold away until needed.
+
 ## 0.5.1
 
 - Two downloads: the teacher's (the Studio and the candidate program) and the candidate's (the

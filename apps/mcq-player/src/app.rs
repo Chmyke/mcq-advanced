@@ -13,6 +13,7 @@ use crate::icon::{Glyph, Icon, IconButton};
 use crate::platform::{self, EVENTS_SCRIPT};
 use crate::render::{self, Opened};
 use crate::review::{ResultAction, ReviewAction, ReviewState};
+use crate::room::{self, Delivery, News, Room};
 use crate::texts::{Lang, Texts, interface_for};
 use crate::{STYLE, b64};
 
@@ -194,6 +195,104 @@ pub fn App() -> Element {
             }
             None => error.set(Some(lang().texts().not_a_package)),
         };
+    // Ends the exam: the copy frozen, sealed, and the screen that follows.
+    let mut hand_in = move || {
+        let Some(o) = opened.read().as_ref().map(Rc::clone) else {
+            return;
+        };
+        let copy = match session.write().as_mut() {
+            Some(s) => {
+                let copy = s.submit();
+                save(s);
+                let key = platform::save_key(&s.paper_id, &s.student_name);
+                spawn(async move {
+                    platform::forget_in_progress(&key).await;
+                    unfinished.set(unfinished_copies().await);
+                });
+                copy
+            }
+            None => return,
+        };
+        if let Ok(result) = mcq_crypto::seal_result(&o.header, &copy, &mut platform::rng()) {
+            sealed.set(Some(result));
+        }
+        // Practice opens on the correction; an exam waits for its end code.
+        if !(crate::review::correction_on_hand_in(&o.header)
+            && open_correction(KeyUnlock::Practice))
+        {
+            stage.set(Stage::Submitted);
+        }
+    };
+    // In an exam room: the line to the teacher's computer, where the copy stands there, and
+    // whether this attempt is sent (a practice paper taken again stays on the device).
+    let mut in_room = use_signal(|| None::<Room>);
+    let mut delivery = use_signal(Delivery::default);
+    let mut room_attempt = use_signal(|| true);
+    let mut room_over = use_signal(|| false);
+    // The correction the teacher opened, kept for a copy handed in after.
+    let mut room_correction = use_signal(|| None::<String>);
+    let mut draft_mark = use_signal(|| None::<room::Mark>);
+    // The copy goes to the teacher while it is written, so a student who leaves, a flat battery
+    // or a closed tab loses nothing.
+    use_effect(move || {
+        let (Some(line), true) = (in_room(), room_attempt()) else {
+            return;
+        };
+        let (Some(o), Some(s)) = (
+            opened.read().as_ref().map(Rc::clone),
+            session.read().clone(),
+        ) else {
+            return;
+        };
+        let mark = room::Mark::of(&s);
+        if s.submitted || !matches!(stage(), Stage::Exam | Stage::Confirm) {
+            return;
+        }
+        if draft_mark.peek().as_ref() == Some(&mark) {
+            return;
+        }
+        draft_mark.set(Some(mark));
+        let draft = s.draft();
+        let key = platform::save_key(&s.paper_id, &s.student_name);
+        if let Ok(result) = mcq_crypto::seal_result(&o.header, &draft, &mut platform::rng()) {
+            spawn(async move { line.send(&room::token(&key).await, false, &result.bytes) });
+        }
+    });
+    // Handed in, or reopened after a reload: the sealed copy goes at once, until received.
+    use_effect(move || {
+        let (Some(line), true) = (in_room(), room_attempt()) else {
+            return;
+        };
+        let Some(bytes) = sealed.read().as_ref().map(|r| r.bytes.clone()) else {
+            return;
+        };
+        let Some(key) = session
+            .peek()
+            .as_ref()
+            .map(|s| platform::save_key(&s.paper_id, &s.student_name))
+        else {
+            return;
+        };
+        if copy_saved() {
+            return;
+        }
+        delivery.set(Delivery::Sending);
+        spawn(async move { line.send(&room::token(&key).await, true, &bytes) });
+    });
+    // The teacher ended the exam, or opened the correction: the page follows.
+    use_effect(move || {
+        if room_over() && matches!(stage(), Stage::Exam | Stage::Confirm) {
+            hand_in();
+        }
+    });
+    use_effect(move || {
+        if let Some(code) = room_correction()
+            && stage() == Stage::Submitted
+            && sealed.read().is_some()
+        {
+            open_correction(KeyUnlock::EndCode(&code));
+        }
+    });
     let mut last_current = use_signal(|| 0_usize);
     use_effect(move || {
         let current = session.read().as_ref().map_or(0, |s| s.current);
@@ -238,8 +337,18 @@ pub fn App() -> Element {
             name.set(options.name);
         }
         source.set(options.source);
-        // A paper given by link (`?paper=...`) opens without choosing a file.
-        if let Some(bytes) = platform::package_from_link().await {
+        let mut line = Room::join().await;
+        // The room's paper, or the one a link carries or names, opens without choosing a file.
+        let given = if line.is_some() {
+            platform::package_from_room().await
+        } else {
+            match platform::package_from_hash().await {
+                Some(bytes) => Some(bytes),
+                None => platform::package_from_link().await,
+            }
+        };
+        in_room.set(line);
+        if let Some(bytes) = given {
             match Loaded::new(bytes, None, None) {
                 Some(package) => {
                     loaded.set(Some(Rc::new(package)));
@@ -247,6 +356,33 @@ pub fn App() -> Element {
                     stage.set(Stage::Identify);
                 }
                 None => error.set(Some(lang().texts().not_a_package)),
+            }
+        }
+        while let Some(line) = line.as_mut() {
+            let Some(news) = line.news().await else {
+                break;
+            };
+            match news {
+                News::Sent { handed_in: true } => {
+                    delivery.set(Delivery::Received);
+                    copy_saved.set(true);
+                }
+                News::Sent { handed_in: false } | News::Online => {
+                    if delivery() == Delivery::Offline {
+                        delivery.set(Delivery::Sending);
+                    }
+                }
+                News::Offline if !matches!(delivery(), Delivery::Received | Delivery::Offline) => {
+                    delivery.set(Delivery::Offline);
+                }
+                News::Offline => {}
+                News::Refused => delivery.set(Delivery::Refused),
+                News::Open => room_over.set(false),
+                News::Over => room_over.set(true),
+                News::Correction(code) => {
+                    room_over.set(true);
+                    room_correction.set(Some(code));
+                }
             }
         }
     });
@@ -648,6 +784,9 @@ pub fn App() -> Element {
                     if let Some(gauge) = gauge { {render::pace_view(&gauge, t)} }
                     // Always in the page, so screen readers announce what appears inside it.
                     div { class: "live", role: "status",
+                        if in_room().is_some() && delivery() == Delivery::Offline {
+                            p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.room_offline_exam}" }
+                        }
                         if status.overtime_seconds > 0 {
                             div { class: "notice urgent time-up",
                                 p { Glyph { icon: Icon::Warning } " {t.time_up}" }
@@ -680,35 +819,11 @@ pub fn App() -> Element {
                     if stage() == Stage::Confirm {
                         div { class: "confirm card", role: "dialog", "aria-labelledby": "confirm-title",
                             h2 { id: "confirm-title", tabindex: "-1", "{t.confirm_title}" }
-                            {render::hand_in_summary(&s, &o.paper, &status, exam, t, EventHandler::new(move |i: usize| { go_to(session, i); stage.set(Stage::Exam); }))}
+                            {render::hand_in_summary(&s, &o.paper, &status, exam && in_room().is_none(), t, EventHandler::new(move |i: usize| { go_to(session, i); stage.set(Stage::Exam); }))}
                             div { class: "nav",
                                 button { onclick: move |_| close_confirm(stage), "{t.keep_working}" }
                                 button { class: "primary",
-                                    onclick: move |_| {
-                                        let Some(o) = opened.read().as_ref().map(Rc::clone) else { return };
-                                        let copy = match session.write().as_mut() {
-                                            Some(s) => {
-                                                let copy = s.submit();
-                                                save(s);
-                                                let key = platform::save_key(&s.paper_id, &s.student_name);
-                                                spawn(async move {
-                                                    platform::forget_in_progress(&key).await;
-                                                    unfinished.set(unfinished_copies().await);
-                                                });
-                                                copy
-                                            }
-                                            None => return,
-                                        };
-                                        if let Ok(result) = mcq_crypto::seal_result(&o.header, &copy, &mut platform::rng()) {
-                                            sealed.set(Some(result));
-                                        }
-                                        // Practice opens on the correction; an exam waits for its end code.
-                                        if !(crate::review::correction_on_hand_in(&o.header)
-                                            && open_correction(KeyUnlock::Practice))
-                                        {
-                                            stage.set(Stage::Submitted);
-                                        }
-                                    },
+                                    onclick: move |_| hand_in(),
                                     "{t.confirm_submit}"
                                 }
                             }
@@ -756,7 +871,9 @@ pub fn App() -> Element {
             // An exam's copy reaches the teacher only as a file: saving it comes first.
             let has_copy = sealed.read().is_some();
             let ready = practice || !has_copy || copy_saved();
-            let end_form = ready && !erased() && !practice && has_end_code;
+            // In a room the teacher opens the correction for everyone: no code to type.
+            let waits_for_teacher = in_room().is_some() && !practice;
+            let end_form = ready && !erased() && !practice && has_end_code && !waits_for_teacher;
             let handed = render::HandedIn {
                 saved: copy_saved(),
                 file: platform::file_name(&file_name),
@@ -800,17 +917,39 @@ pub fn App() -> Element {
                     }
                 });
             });
+            let on_copy_text = EventHandler::new(move |()| {
+                let text = sealed
+                    .read()
+                    .as_ref()
+                    .zip(session.read().as_ref())
+                    .map(|(r, s)| crate::sealed_text::wrap(&s.student_name, &r.bytes));
+                spawn(async move {
+                    let Some(text) = text else { return };
+                    let texts = lang().texts();
+                    if platform::copy_text(&text).await {
+                        copy_saved.set(true);
+                        save_message.set(Some(texts.text_copied.to_string()));
+                    }
+                });
+            });
+            let delivered = in_room().map(|_| delivery());
+            let by_file =
+                has_copy && !matches!(delivered, Some(Delivery::Sending | Delivery::Received));
             rsx! {
                 section { class: "submitted card",
                     h1 { "{t.submitted_title}" }
-                    if has_copy {
+                    if let Some(delivered) = delivered { {render::delivery(delivered, room_over(), t)} }
+                    if waits_for_teacher && copy_saved() && has_end_code && room_correction().is_none() {
+                        p { class: "muted", "{t.room_correction_later}" }
+                    }
+                    if by_file {
                         if !copy_saved() { p { class: "notice warn", Glyph { icon: Icon::Warning } " {t.not_sent_yet}" } }
-                        {render::handed_in_steps(&handed, t, on_save, on_share)}
+                        {render::handed_in_steps(&handed, t, on_save, on_share, on_copy_text)}
                     }
                     if ready && !erased() {
                         if practice {
                             button { class: "primary", onclick: move |_| show(()), "{t.show_correction}" }
-                        } else if has_end_code {
+                        } else if end_form {
                             form { class: "end-code",
                                 onsubmit: move |evt: FormEvent| {
                                     evt.prevent_default();
@@ -908,9 +1047,9 @@ pub fn App() -> Element {
                 })
             };
             let actions = crate::review::ResultActions {
-                has_copy: sealed.read().is_some(),
+                has_copy: sealed.read().is_some() && in_room().is_none(),
                 copy_saved: copy_saved(),
-                can_share: shareable(),
+                can_share: shareable() && in_room().is_none(),
                 shared: shared(),
                 practice: o.header.practice,
                 saved: save_message(),
@@ -945,6 +1084,8 @@ pub fn App() -> Element {
                         platform::remember_in_progress(&key, &title).await;
                         unfinished.set(unfinished_copies().await);
                     });
+                    // The first try is the one that says what the class knew.
+                    room_attempt.set(false);
                     session.set(Some(fresh));
                     sealed.set(None);
                     graded.set(None);

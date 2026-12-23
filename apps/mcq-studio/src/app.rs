@@ -17,6 +17,7 @@ use crate::demo::{self, Tour};
 use crate::editor::write_space;
 use crate::platform::{self, DROP_AND_PASTE_SCRIPT};
 use crate::publish::{Done, PublishSpace, Publishing};
+use crate::room::Live;
 use crate::settings::settings_space;
 use crate::state::{Space, Studio};
 use crate::texts::{Lang, texts};
@@ -87,6 +88,7 @@ pub fn App() -> Element {
     let identity = use_signal(|| None::<Rc<Identity>>);
     let done = use_signal(|| None::<Rc<Done>>);
     let publishing = use_signal(Publishing::default);
+    let live = use_signal(|| None::<Live>);
     let mut correction = use_signal(Correction::default);
     let tour = use_signal(|| false);
     // Shown over a blank draft until the teacher picks a way to start.
@@ -103,6 +105,9 @@ pub fn App() -> Element {
         }
     });
 
+    // The exam room goes on whatever the space shown.
+    use_future(move || crate::room::follow(live, correction, identity));
+
     use_effect(move || {
         let tag = if lang() == Lang::Fr { "fr" } else { "en" };
         let _ = document::eval(&format!("document.documentElement.lang = '{tag}';"));
@@ -113,6 +118,7 @@ pub fn App() -> Element {
         let language = Lang::from_tag(&platform::interface_language().await);
         lang.set(language);
         dark.set(platform::remembered_dark().await);
+        crate::identity::restore(identity).await;
         let t = texts(language);
         let restored = platform::load_draft()
             .await
@@ -192,6 +198,15 @@ pub fn App() -> Element {
         let mut events = document::eval(DROP_AND_PASTE_SCRIPT);
         while let Ok((name, data)) = events.recv::<(String, String)>().await {
             let t = texts(lang());
+            // Copies pasted from messages go to Correct, as the files do.
+            if name == platform::PASTED_TEXT && mcq_player::sealed_text::holds(&data) {
+                let id = identity.read().clone();
+                correction
+                    .write()
+                    .add_file(t.pasted_title, data.into_bytes(), id.as_deref());
+                studio.write().space = Space::Correct;
+                continue;
+            }
             if name == platform::PASTED_TEXT {
                 actions::open_pasted(studio, notice, t, &data).await;
                 continue;
@@ -199,15 +214,15 @@ pub fn App() -> Element {
             let Some(bytes) = b64::decode(&data) else {
                 continue;
             };
-            if actions::is_paper_file(&name) {
-                actions::open_paper(studio, notice, t, &name, bytes).await;
-                continue;
-            }
             // Packages and copies go to the Correct space.
-            if is_correction_file(&name) {
+            if is_correction_file(&name, &bytes) {
                 let id = identity.read().clone();
                 correction.write().add_file(&name, bytes, id.as_deref());
                 studio.write().space = Space::Correct;
+                continue;
+            }
+            if actions::is_paper_file(&name) {
+                actions::open_paper(studio, notice, t, &name, bytes).await;
                 continue;
             }
             let selected = studio.read().selected.clone();
@@ -297,7 +312,7 @@ pub fn App() -> Element {
                                     let name = file.name();
                                     // A package or a copy picked here belongs to Correct: it goes
                                     // there, as when dropped, and the notice says so.
-                                    if is_correction_file(&name) {
+                                    if is_correction_file(&name, &bytes) {
                                         let id = identity.read().clone();
                                         correction.write().add_file(&name, bytes.to_vec(), id.as_deref());
                                         studio.write().space = Space::Correct;
@@ -369,7 +384,7 @@ pub fn App() -> Element {
                     match space {
                         Space::Write => write_space(studio, t, recording, notice, preview, class.read().as_ref()),
                         Space::Settings => settings_space(studio, t),
-                        Space::Publish => rsx! { PublishSpace { studio, identity, done, publishing, t } },
+                        Space::Publish => rsx! { PublishSpace { studio, identity, done, live, correction, publishing, t } },
                         Space::Correct => rsx! { CorrectSpace { correction, identity, done, studio, lang: lang(), t } },
                     }
                 }

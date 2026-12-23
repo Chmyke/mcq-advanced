@@ -1,10 +1,10 @@
-//! The teacher's identity, created or unlocked once per session: Publish signs with it, Correct
-//! opens copies with it.
+//! The teacher's key: signs what is published, and alone opens the students' copies.
 //!
-//! Loading or unlocking a key is the way shown: creating one is folded behind a link, and warned
-//! about when a key is kept here, since the copies of the papers already published open with
-//! the key they were published with only. Once unlocked, the key can be locked again or changed
-//! for another, so a computer shared by several teachers never leaves one's key open to the next.
+//! The first publication creates it without a question and this computer keeps it open, so a
+//! teacher meets no key before needing one elsewhere. From then on the card says what is at stake
+//! (this computer alone opens the copies) and offers one way out: save the key in a file, locked
+//! by a passphrase. A saved key can be locked here too, for a computer shared by several teachers;
+//! a key never saved cannot be set aside, since nothing would open its copies again.
 
 use std::rc::Rc;
 
@@ -16,122 +16,312 @@ use mcq_player::icon::{Glyph, Icon, IconButton};
 use crate::platform;
 use crate::texts::{Texts, fill};
 
-#[component]
-pub fn IdentityCard(identity: Signal<Option<Rc<Identity>>>, t: &'static Texts) -> Element {
-    let mut identity_file = use_signal(|| None::<Vec<u8>>);
-    // The file came from this browser, not from a file the teacher chose.
-    let mut kept = use_signal(|| false);
-    let creating = use_signal(|| false);
-    // The locked file of an identity created here, to download again.
-    let created_file = use_signal(|| None::<Vec<u8>>);
-    use_future(move || async move {
-        if identity_file.peek().is_none()
-            && let Some(bytes) = platform::kept_identity()
-                .await
-                .and_then(|text| b64::decode(&text))
-        {
-            identity_file.set(Some(bytes));
-            kept.set(true);
-        }
-    });
+/// The key this computer opens by itself: its file, locked as any other, and what unlocks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenKey {
+    passphrase: String,
+    file: Vec<u8>,
+    /// The teacher has a file of it, locked by a passphrase of theirs.
+    pub saved: bool,
+}
 
-    let ready = identity.read().is_some();
-    rsx! {
-        section { class: "card",
-            h2 { "{t.identity}" }
-            ul { class: "muted key-why",
-                for (k, line) in t.identity_hint.iter().enumerate() { li { key: "{k}", "{line}" } }
+impl OpenKey {
+    pub fn encode(&self) -> String {
+        let saved = if self.saved { "saved" } else { "here" };
+        format!("{saved}\n{}\n{}", self.passphrase, b64::encode(&self.file))
+    }
+
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut lines = text.split('\n');
+        Some(Self {
+            saved: lines.next()? == "saved",
+            passphrase: lines.next()?.to_string(),
+            file: b64::decode(lines.next()?)?,
+        })
+    }
+
+    pub fn unlock(&self) -> Option<Identity> {
+        Identity::unlock(&self.file, &self.passphrase).ok()
+    }
+}
+
+/// What this computer keeps of the teacher's key.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Kept {
+    #[default]
+    Unknown,
+    Nothing,
+    /// The key's file, which asks for its passphrase.
+    Locked(Vec<u8>),
+    Open {
+        saved: bool,
+    },
+}
+
+pub async fn kept() -> Kept {
+    if let Some(open) = kept_open().await {
+        return Kept::Open { saved: open.saved };
+    }
+    let file = platform::kept_identity().await;
+    match file.and_then(|text| b64::decode(&text)) {
+        Some(file) => Kept::Locked(file),
+        None => Kept::Nothing,
+    }
+}
+
+async fn kept_open() -> Option<OpenKey> {
+    let text = platform::kept_open_key().await?;
+    OpenKey::decode(&text)
+}
+
+/// Opens the key this computer opens by itself, if there is one: called once at the start.
+pub async fn restore(mut identity: Signal<Option<Rc<Identity>>>) {
+    if let Some(teacher) = kept_open().await.and_then(|open| open.unlock())
+        && identity.peek().is_none()
+    {
+        identity.set(Some(Rc::new(teacher)));
+    }
+}
+
+/// The key to publish with: the open one, or a new one when this computer never had any. `None`
+/// when a key waits for its passphrase.
+pub async fn for_publishing(mut identity: Signal<Option<Rc<Identity>>>) -> Option<Rc<Identity>> {
+    if let Some(teacher) = identity.peek().clone() {
+        return Some(teacher);
+    }
+    restore(identity).await;
+    if let Some(teacher) = identity.peek().clone() {
+        return Some(teacher);
+    }
+    if kept().await != Kept::Nothing {
+        return None;
+    }
+    let teacher = Rc::new(create().await?);
+    identity.set(Some(Rc::clone(&teacher)));
+    Some(teacher)
+}
+
+/// A new key, kept open here; `None` when this computer cannot keep it, since the copies of what
+/// it would publish could never be opened.
+async fn create() -> Option<Identity> {
+    let mut rng = platform::rng();
+    let teacher = Identity::generate(&mut rng);
+    let mut secret = [0_u8; 32];
+    mcq_crypto::rand_core::Rng::fill_bytes(&mut rng, &mut secret);
+    let passphrase = mcq_player::platform::hex(&secret);
+    // The passphrase is random: a costly derivation would protect nothing more.
+    let file = teacher.lock(&passphrase, KdfParams::CODE, &mut rng).ok()?;
+    let open = OpenKey {
+        passphrase,
+        file,
+        saved: false,
+    };
+    platform::keep_open_key(open.encode())
+        .await
+        .then_some(teacher)
+}
+
+/// The key on screen. `needed`: something waits for it (copies to open, a paper to publish), so
+/// the ways to it are unfolded.
+#[component]
+pub fn IdentityCard(
+    identity: Signal<Option<Rc<Identity>>>,
+    needed: bool,
+    t: &'static Texts,
+) -> Element {
+    let mut state = use_signal(Kept::default);
+    use_effect(move || {
+        // Asked again whenever the key changes hands.
+        let _ = identity.read();
+        spawn(async move { state.set(kept().await) });
+    });
+    rsx! { IdentityView { identity, kept: state, needed, t } }
+}
+
+#[component]
+pub fn IdentityView(
+    identity: Signal<Option<Rc<Identity>>>,
+    kept: Signal<Kept>,
+    needed: bool,
+    t: &'static Texts,
+) -> Element {
+    let unlocked = identity.read().is_some();
+    let state = kept.read().clone();
+    if state == Kept::Unknown {
+        return rsx! {};
+    }
+    let locked = matches!(state, Kept::Locked(_));
+    if !unlocked && !locked && !needed {
+        // Nothing to ask of a first-time teacher: only the one who has a key already.
+        return rsx! {
+            details { class: "card key-card",
+                summary { "{t.key_have_one}" }
+                LoadKey { identity, kept, t }
             }
-            if ready {
-                p { class: "notice", Glyph { icon: Icon::Check } " {t.identity_ready}" }
-                {unlocked_actions(identity, identity_file, kept, creating, created_file, t)}
-                if let Some(file) = created_file() {
-                    div { class: "notice warn",
-                        p { "{t.identity_saved}" }
-                        button { onclick: move |_| platform::download(t.identity_file, &b64::encode(&file)), "{t.identity_download_again}" }
-                    }
+        };
+    }
+    rsx! {
+        section { class: "card key-card",
+            h2 { "{t.identity}" }
+            if unlocked {
+                match state {
+                    Kept::Open { saved: false } => rsx! {
+                        p { "{t.key_only_here}" }
+                        SaveKey { identity, kept, t }
+                    },
+                    _ => rsx! {
+                        p { class: "muted", Glyph { icon: Icon::Check } " {t.key_saved}" }
+                        {set_aside(identity, kept, t)}
+                    },
                 }
             } else {
-                IdentityForms { identity, identity_file, kept, creating, created_file, t }
+                p { class: "muted", if locked { "{t.identity_kept}" } else { "{t.key_needed}" } }
+                LoadKey { identity, kept, t }
             }
         }
     }
 }
 
-/// Once unlocked: lock it again (the next unlock asks for its passphrase), or change it for
-/// another teacher's key. Neither forgets the key kept in this browser.
-pub fn unlocked_actions(
+/// Locks a saved key here: its passphrase is asked next time, or another teacher's file loaded.
+fn set_aside(
     mut identity: Signal<Option<Rc<Identity>>>,
-    mut identity_file: Signal<Option<Vec<u8>>>,
-    mut kept: Signal<bool>,
-    mut creating: Signal<bool>,
-    mut created_file: Signal<Option<Vec<u8>>>,
+    mut state: Signal<Kept>,
     t: &'static Texts,
 ) -> Element {
     rsx! {
         div { class: "actions identity-actions",
             IconButton { class: "lock-key", icon: Icon::Lock, label: t.identity_lock, tip: t.identity_lock_tip, shown: true,
-                onclick: move |_| {
+                onclick: move |_| async move {
+                    platform::keep_open_key(String::new()).await;
+                    state.set(kept().await);
                     identity.set(None);
-                    created_file.set(None);
-                    creating.set(false);
-                },
-            }
-            IconButton { class: "change-key", icon: Icon::Key, label: t.identity_change, tip: t.identity_change_tip, shown: true,
-                onclick: move |_| {
-                    identity.set(None);
-                    identity_file.set(None);
-                    kept.set(false);
-                    created_file.set(None);
-                    creating.set(false);
                 },
             }
         }
     }
 }
 
-/// The ways to an identity while none is unlocked: load or unlock one, or create one. `kept` is
-/// true when `identity_file` came from the browser; `creating` unfolds the creation then.
+/// Saves the key to a file under a passphrase of the teacher's choice; this computer goes on
+/// opening it by itself.
 #[component]
-pub fn IdentityForms(
+fn SaveKey(
     identity: Signal<Option<Rc<Identity>>>,
-    identity_file: Signal<Option<Vec<u8>>>,
-    kept: Signal<bool>,
-    creating: Signal<bool>,
-    created_file: Signal<Option<Vec<u8>>>,
+    kept: Signal<Kept>,
     t: &'static Texts,
 ) -> Element {
-    let mut identity_file = identity_file;
     let mut kept = kept;
-    let mut creating = creating;
-    let mut created_file = created_file;
-    let mut passphrase = use_signal(String::new);
-    let mut new_phrase = use_signal(String::new);
-    let mut new_phrase_again = use_signal(String::new);
+    let mut unfolded = use_signal(|| false);
+    let mut phrase = use_signal(String::new);
+    let mut again = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<&'static str>);
-    // Kept in this browser after creating or unlocking it.
-    let mut keep = use_signal(|| true);
-    // The passphrases show as typed, for whoever asks: nobody reads over a teacher's shoulder.
     let visible = use_signal(|| false);
-    let field_type = if visible() { "text" } else { "password" };
-    let typed = new_phrase.read().trim().chars().count();
+    let field = if visible() { "text" } else { "password" };
+    let typed = phrase.read().trim().chars().count();
     let long_enough = typed >= MIN_PASSPHRASE_CHARS;
-
-    // Enter in the passphrase submits the form, as the button does.
-    let unlock = move |e: FormEvent| {
+    // Enter in the first field, with the second still empty, only moves on to the second.
+    let save = move |e: FormEvent| {
         e.prevent_default();
         async move {
-            let Some(file) = identity_file.read().clone() else {
+            if again().is_empty() && !phrase().is_empty() {
+                let _ = document::eval("document.getElementById('new-pass-2')?.focus();");
+                return;
+            }
+            if phrase() != again() {
+                error.set(Some(t.passphrases_differ));
+                return;
+            }
+            if phrase().trim().chars().count() < MIN_PASSPHRASE_CHARS {
+                error.set(Some(t.passphrase_too_short));
+                return;
+            }
+            let Some(teacher) = identity.peek().clone() else {
                 return;
             };
             busy.set(true);
             platform::next_frame().await;
-            match Identity::unlock(&file, &passphrase()) {
+            let mut rng = platform::rng();
+            if let Ok(file) = teacher.lock(&phrase(), KdfParams::PASSPHRASE, &mut rng) {
+                platform::download(t.identity_file, &b64::encode(&file));
+                platform::keep_identity(b64::encode(&file)).await;
+                if let Some(open) = kept_open().await {
+                    let open = OpenKey {
+                        saved: true,
+                        ..open
+                    };
+                    platform::keep_open_key(open.encode()).await;
+                }
+                kept.set(Kept::Open { saved: true });
+            }
+            busy.set(false);
+        }
+    };
+    if !unfolded() {
+        return rsx! {
+            button { onclick: move |_| unfolded.set(true), "{t.key_save}" }
+        };
+    }
+    rsx! {
+        form { class: "create", onsubmit: save,
+            p { class: "muted", "{t.key_save_why}" }
+            label { r#for: "new-pass", "{t.new_passphrase}" }
+            div { class: "pass-row",
+                input { id: "new-pass", r#type: "{field}", autocomplete: "new-password", value: "{phrase}",
+                    "aria-describedby": "pass-count",
+                    oninput: move |e| phrase.set(e.value()) }
+                {eye(visible, t)}
+            }
+            p { id: "pass-count", class: if long_enough { "pass-count ok-note" } else { "pass-count muted" },
+                if long_enough { Glyph { icon: Icon::Check } " " }
+                {fill(t.passphrase_count, &[("n", typed.to_string()), ("min", MIN_PASSPHRASE_CHARS.to_string())])}
+            }
+            label { r#for: "new-pass-2", "{t.confirm_passphrase}" }
+            input { id: "new-pass-2", r#type: "{field}", autocomplete: "new-password", value: "{again}",
+                oninput: move |e| again.set(e.value()) }
+            button { r#type: "submit", class: "primary", disabled: busy(), "{t.key_save}" }
+        }
+        if busy() { p { class: "muted", role: "status", "{t.working}" } }
+        if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
+    }
+}
+
+/// The ways to a key made before: the one kept here under its passphrase, or a file.
+#[component]
+fn LoadKey(
+    identity: Signal<Option<Rc<Identity>>>,
+    kept: Signal<Kept>,
+    t: &'static Texts,
+) -> Element {
+    let mut identity = identity;
+    let mut kept = kept;
+    let mut chosen = use_signal(|| None::<Vec<u8>>);
+    let mut passphrase = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<&'static str>);
+    let visible = use_signal(|| false);
+    let field = if visible() { "text" } else { "password" };
+    let here = match &*kept.read() {
+        Kept::Locked(file) => Some(file.clone()),
+        _ => None,
+    };
+    let locked_here = here.is_some();
+    let file = use_memo(move || {
+        chosen().or_else(|| match &*kept.read() {
+            Kept::Locked(file) => Some(file.clone()),
+            _ => None,
+        })
+    });
+    let unlock = move |e: FormEvent| {
+        e.prevent_default();
+        async move {
+            let Some(bytes) = file() else {
+                return;
+            };
+            busy.set(true);
+            platform::next_frame().await;
+            match Identity::unlock(&bytes, &passphrase()) {
                 Ok(unlocked) => {
-                    if keep() {
-                        platform::keep_identity(b64::encode(&file)).await;
-                    }
+                    platform::keep_identity(b64::encode(&bytes)).await;
                     identity.set(Some(Rc::new(unlocked)));
                     error.set(None);
                 }
@@ -141,124 +331,45 @@ pub fn IdentityForms(
             busy.set(false);
         }
     };
-
-    // Enter in either field submits; in the first one with the second still empty, it only moves
-    // on to the second.
-    let create = move |e: FormEvent| {
-        e.prevent_default();
-        async move {
-            if new_phrase_again().is_empty() && !new_phrase().is_empty() {
-                let _ = document::eval("document.getElementById('new-pass-2')?.focus();");
-                return;
-            }
-            if new_phrase() != new_phrase_again() {
-                error.set(Some(t.passphrases_differ));
-                return;
-            }
-            if new_phrase().trim().chars().count() < MIN_PASSPHRASE_CHARS {
-                error.set(Some(t.passphrase_too_short));
-                return;
-            }
-            busy.set(true);
-            platform::next_frame().await;
-            let mut rng = platform::rng();
-            let created = Identity::generate(&mut rng);
-            if let Ok(file) = created.lock(&new_phrase(), KdfParams::PASSPHRASE, &mut rng) {
-                platform::download(t.identity_file, &b64::encode(&file));
-                if keep() {
-                    platform::keep_identity(b64::encode(&file)).await;
-                }
-                created_file.set(Some(file));
-                identity.set(Some(Rc::new(created)));
-                error.set(None);
-            }
-            new_phrase.set(String::new());
-            new_phrase_again.set(String::new());
-            busy.set(false);
-        }
-    };
-
-    // Loading the key is the main way; creating one waits behind its link, so a teacher come to
-    // correct does not make a key that opens none of the copies.
-    let show_create = creating();
     rsx! {
-        if kept() {
-            p { class: "notice", "{t.identity_kept}" }
-        }
         div { class: "identity-forms",
-            div {
+            if file().is_some() {
+                form { class: "unlock", onsubmit: unlock,
+                    label { r#for: "id-pass", "{t.passphrase}" }
+                    div { class: "pass-row",
+                        input { id: "id-pass", r#type: "{field}", autocomplete: "current-password", value: "{passphrase}",
+                            oninput: move |e| passphrase.set(e.value()) }
+                        {eye(visible, t)}
+                    }
+                    button { r#type: "submit", class: "primary", disabled: busy(), "{t.unlock}" }
+                }
+            }
+            div { class: "actions",
                 label { class: "file",
-                    "{t.load_identity}"
+                    if locked_here { "{t.key_load_other}" } else { "{t.load_identity}" }
                     input { r#type: "file", accept: ".mcqid", class: "sr-only",
                         onchange: move |e: FormEvent| async move {
                             if let Some(file) = e.files().into_iter().next()
                                 && let Ok(bytes) = file.read_bytes().await
                             {
-                                identity_file.set(Some(bytes.to_vec()));
+                                chosen.set(Some(bytes.to_vec()));
                             }
                         },
                     }
                 }
-                if identity_file.read().is_some() {
-                    form { class: "unlock", onsubmit: unlock,
-                        label { r#for: "id-pass", "{t.passphrase}" }
-                        div { class: "pass-row",
-                            input { id: "id-pass", r#type: "{field_type}", autocomplete: "current-password", value: "{passphrase}",
-                                oninput: move |e| passphrase.set(e.value()) }
-                            {eye(visible, t)}
-                        }
-                        button { r#type: "submit", class: "primary", disabled: busy(), "{t.unlock}" }
-                    }
-                }
-                if kept() {
+                if locked_here {
                     button { r#type: "button", class: "link",
                         onclick: move |_| async move {
-                            platform::forget_identity().await;
-                            identity_file.set(None);
-                            kept.set(false);
-                            creating.set(false);
+                            if platform::confirm(t.key_confirm_forget).await {
+                                platform::forget_identity().await;
+                                chosen.set(None);
+                                kept.set(Kept::Nothing);
+                            }
                         },
                         "{t.identity_forget}"
                     }
                 }
             }
-            if show_create {
-                div { class: "create-key",
-                    h3 { "{t.create_identity}" }
-                    p { class: "notice warn", role: "note",
-                        if kept() { "{t.create_other_warning}" } else { "{t.create_first_warning}" }
-                    }
-                    form { class: "create", onsubmit: create,
-                        label { r#for: "new-pass", "{t.new_passphrase}" }
-                        div { class: "pass-row",
-                            input { id: "new-pass", r#type: "{field_type}", autocomplete: "new-password", value: "{new_phrase}",
-                                "aria-describedby": "pass-count",
-                                oninput: move |e| new_phrase.set(e.value()) }
-                            {eye(visible, t)}
-                        }
-                        p { id: "pass-count", class: if long_enough { "pass-count ok-note" } else { "pass-count muted" },
-                            if long_enough { Glyph { icon: Icon::Check } " " }
-                            {fill(t.passphrase_count, &[("n", typed.to_string()), ("min", MIN_PASSPHRASE_CHARS.to_string())])}
-                        }
-                        label { r#for: "new-pass-2", "{t.confirm_passphrase}" }
-                        input { id: "new-pass-2", r#type: "{field_type}", autocomplete: "new-password", value: "{new_phrase_again}",
-                            oninput: move |e| new_phrase_again.set(e.value()) }
-                        button { r#type: "submit", disabled: busy(), "{t.create_and_download}" }
-                    }
-                }
-            }
-        }
-        if !show_create {
-            p {
-                button { r#type: "button", class: "link create-other", "aria-expanded": "false",
-                    onclick: move |_| creating.set(true),
-                    if kept() { "{t.create_other_identity}" } else { "{t.no_key_yet}" }
-                }
-            }
-        }
-        label { class: "check",
-            input { r#type: "checkbox", checked: keep(), onchange: move |e| keep.set(e.checked()) }
-            "{t.identity_keep}"
         }
         if busy() { p { class: "muted", role: "status", "{t.working}" } }
         if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }

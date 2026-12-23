@@ -138,6 +138,25 @@ pub fn import(bytes: &[u8]) -> Result<(Project, Vec<Issue>), QcmzError> {
     Ok((project, issues))
 }
 
+/// Every file of a zip, by its name without its folders, for an archive of students' copies;
+/// `None` when it is not a zip or exceeds the size limits.
+pub fn unzip(bytes: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let mut total = 0_u64;
+    let mut files = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).ok()?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().replace('\\', "/");
+        drop(entry);
+        let name = name.rsplit('/').next().unwrap_or_default().to_string();
+        files.push((name, read_entry(&mut archive, index, &mut total).ok()?));
+    }
+    Some(files)
+}
+
 /// Reads one entry within the size limits, whatever size the zip claims.
 fn read_entry(
     archive: &mut ZipArchive<Cursor<&[u8]>>,

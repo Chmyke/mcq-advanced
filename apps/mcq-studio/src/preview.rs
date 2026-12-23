@@ -56,7 +56,7 @@ pub fn student_texts(question: &Question) -> Vec<&str> {
 }
 
 /// The texts of a question's correction besides those asked: explanations, rule, where to revise.
-fn correction_texts(question: &Question) -> Vec<&str> {
+pub fn correction_texts(question: &Question) -> Vec<&str> {
     let mut texts = student_texts(question);
     texts.extend(question.options.iter().map(|o| o.explanation.as_str()));
     texts.push(question.rule.as_str());

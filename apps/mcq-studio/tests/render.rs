@@ -51,7 +51,7 @@ fn Harness() -> Element {
         Space::Write => editor::write_space(studio, &EN, recording, notice, preview, None),
         Space::Settings => settings::settings_space(studio, &FR),
         Space::Publish => {
-            rsx! { publish::PublishSpace { studio, identity, done, publishing, t: &FR } }
+            rsx! { publish::PublishSpace { studio, identity, done, live: use_signal(|| None), correction: use_signal(Default::default), publishing, t: &FR } }
         }
         Space::Correct => rsx! {},
     }
@@ -173,17 +173,17 @@ fn settings_show_the_header_values() {
 }
 
 #[test]
-fn both_codes_are_off_by_default_and_each_says_what_it_is_for() {
+fn the_opening_code_is_a_choice_and_the_correction_always_possible() {
     let html = render(|s| s.space = Space::Publish);
     let attr = |text: &str| text.replace('\'', "&#39;");
-    for (label, help) in [
-        (FR.with_opening_code, FR.opening_code_help),
-        (FR.with_end_code, FR.end_code_help),
+    for (label, help, ticked) in [
+        (FR.with_opening_code, FR.opening_code_help, false),
+        (FR.with_end_code, FR.end_code_help, true),
     ] {
         let at = html.find(&attr(label)).expect(label);
         let input = &html[html[..at].rfind("<input").expect("checkbox")..at];
         assert!(input.contains("type=\"checkbox\""), "{input}");
-        assert!(!input.contains("checked"), "{label} is ticked: {input}");
+        assert_eq!(input.contains("checked=true"), ticked, "{label}: {input}");
         assert!(html.contains(&attr(help)), "{html}");
     }
 }

@@ -10,6 +10,7 @@
 
 pub mod csv;
 pub mod decision;
+pub mod lesson;
 pub mod sheet;
 pub mod stats;
 pub mod synth;
@@ -314,6 +315,8 @@ pub struct Report {
     /// Themes to reteach (weakest first), shared confusions (most chosen first), then questions
     /// to review (most urgent first).
     pub findings: Vec<Finding>,
+    /// What to explain again, the most missed first; doubtful keys before.
+    pub lesson: Vec<lesson::Point>,
     pub anomalies: Vec<Anomaly>,
     /// KR-20 (alpha with partial credit), from 0 to 1 for a usable paper.
     pub reliability: Option<f64>,
@@ -536,6 +539,7 @@ pub fn analyse_with(
     }
 
     report.findings = findings(&report);
+    report.lesson = lesson::lesson(paper, &kept, &credits, &graded, &report.findings);
     report.anomalies.extend(anomalies(paper, &kept, &report));
     report
 }
@@ -1045,6 +1049,21 @@ fn name_key(name: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// True when both are one student's attempt, sent twice or caught at two moments: the same paper,
+/// the same name, and one log going on from the other. Two students of one name differ from
+/// their first answers on.
+pub fn same_attempt(a: &Submission, b: &Submission) -> bool {
+    let writing = |s: &Submission| {
+        let end = s.log.iter().position(|e| e.kind == LogKind::Submit);
+        end.unwrap_or(s.log.len())
+    };
+    let shared = writing(a).min(writing(b));
+    a.paper_id == b.paper_id
+        && name_key(&a.student_name) == name_key(&b.student_name)
+        && a.log[..shared] == b.log[..shared]
+        && (shared > 0 || a.answers == b.answers || writing(a) != writing(b))
 }
 
 /// The number of identical wrong answers when two copies answer every question alike.

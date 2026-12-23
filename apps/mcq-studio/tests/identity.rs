@@ -1,32 +1,30 @@
-//! The identity card: load or unlock a key first, create one behind a link, lock or change it
-//! once unlocked.
+//! The teacher's key on screen: nothing to ask a first-time teacher, a way to save a key only
+//! this computer has, and the passphrase only for a key locked by one.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use dioxus::prelude::*;
 use mcq_crypto::Identity;
-use mcq_studio::identity::{IdentityForms, unlocked_actions};
+use mcq_player::platform::rng;
+use mcq_studio::identity::{IdentityView, Kept, OpenKey};
 use mcq_studio::texts::FR;
 
 thread_local! {
-    /// Whether the identity file came from the browser, and whether creation is unfolded.
-    static STATE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+    /// What this computer keeps, whether the key is open, whether something waits for it.
+    static STATE: RefCell<(Kept, bool, bool)> = const { RefCell::new((Kept::Unknown, false, false)) };
 }
 
 #[allow(non_snake_case)]
 fn Harness() -> Element {
-    let (kept_now, creating_now) = STATE.with(Cell::get);
-    let identity = use_signal(|| None::<Rc<Identity>>);
-    let identity_file = use_signal(|| kept_now.then(|| vec![1, 2, 3]));
+    let (kept_now, open, needed) = STATE.with(|s| s.borrow().clone());
+    let identity = use_signal(|| open.then(|| Rc::new(Identity::generate(&mut rng()))));
     let kept = use_signal(|| kept_now);
-    let creating = use_signal(|| creating_now);
-    let created_file = use_signal(|| None::<Vec<u8>>);
-    rsx! { IdentityForms { identity, identity_file, kept, creating, created_file, t: &FR } }
+    rsx! { IdentityView { identity, kept, needed, t: &FR } }
 }
 
-fn render(kept: bool, creating: bool) -> String {
-    STATE.with(|s| s.set((kept, creating)));
+fn render(kept: Kept, open: bool, needed: bool) -> String {
+    STATE.with(|s| *s.borrow_mut() = (kept, open, needed));
     let mut dom = VirtualDom::new(Harness);
     dom.rebuild_in_place();
     dioxus_ssr::render(&dom)
@@ -37,81 +35,46 @@ fn attr(text: &str) -> String {
 }
 
 #[test]
-fn a_kept_identity_is_unlocked_and_creating_another_is_folded() {
-    let html = render(true, false);
-    assert!(html.contains(&attr(FR.unlock)), "{html}");
-    assert!(html.contains(&attr(FR.identity_forget)), "{html}");
-    assert!(html.contains(&attr(FR.create_other_identity)), "{html}");
-    // No second set of passphrase fields side by side with the first.
-    assert!(!html.contains("id=\"new-pass\""), "{html}");
-    assert!(!html.contains(&attr(FR.create_and_download)), "{html}");
+fn a_first_time_teacher_is_asked_nothing() {
+    let html = render(Kept::Nothing, false, false);
+    assert!(html.contains("<details"), "{html}");
+    assert!(html.contains(&attr(FR.key_have_one)), "{html}");
+    assert!(!html.contains("type=\"password\""), "{html}");
 }
 
 #[test]
-fn creating_another_identity_unfolds_with_its_warning() {
-    let html = render(true, true);
-    assert!(html.contains("id=\"new-pass-2\""), "{html}");
-    assert!(html.contains(&attr(FR.create_other_warning)), "{html}");
-    assert!(!html.contains(&attr(FR.create_other_identity)), "{html}");
-}
-
-#[test]
-fn without_a_kept_identity_loading_comes_first_and_creating_is_folded() {
-    let html = render(false, false);
+fn copies_waiting_for_a_key_ask_for_its_file() {
+    let html = render(Kept::Nothing, false, true);
+    assert!(html.contains(&attr(FR.key_needed)), "{html}");
     assert!(html.contains(&attr(FR.load_identity)), "{html}");
-    assert!(html.contains(&attr(FR.no_key_yet)), "{html}");
-    assert!(!html.contains("id=\"new-pass\""), "{html}");
-    assert!(!html.contains(&attr(FR.create_other_identity)), "{html}");
-    // Unfolded, it says a new key does not open the copies already published.
-    let html = render(false, true);
-    assert!(html.contains("id=\"new-pass\""), "{html}");
-    assert!(html.contains(&attr(FR.create_first_warning)), "{html}");
-    assert!(!html.contains(&attr(FR.no_key_yet)), "{html}");
-    // The load button comes before the creation.
-    assert!(
-        html.find(&attr(FR.load_identity)) < html.find("id=\"new-pass\""),
-        "{html}"
-    );
 }
 
 #[test]
-fn an_unlocked_key_can_be_locked_again_or_changed() {
-    #[allow(non_snake_case)]
-    fn Unlocked() -> Element {
-        let identity = use_signal(|| None::<Rc<Identity>>);
-        let identity_file = use_signal(|| None::<Vec<u8>>);
-        let kept = use_signal(|| true);
-        let creating = use_signal(|| false);
-        let created_file = use_signal(|| None::<Vec<u8>>);
-        unlocked_actions(identity, identity_file, kept, creating, created_file, &FR)
-    }
-    let mut dom = VirtualDom::new(Unlocked);
-    dom.rebuild_in_place();
-    let html = dioxus_ssr::render(&dom);
+fn a_key_only_here_offers_to_be_saved_and_never_to_be_set_aside() {
+    let html = render(Kept::Open { saved: false }, true, false);
+    assert!(html.contains(&attr(FR.key_only_here)), "{html}");
+    assert!(html.contains(&attr(FR.key_save)), "{html}");
+    assert!(!html.contains(&attr(FR.identity_lock)), "{html}");
+    let html = render(Kept::Open { saved: true }, true, false);
     assert!(html.contains(&attr(FR.identity_lock)), "{html}");
-    assert!(html.contains(&attr(FR.identity_change)), "{html}");
 }
 
 #[test]
-fn enter_in_a_passphrase_submits_its_form() {
-    // Each passphrase field sits in a form whose submit button is its action: Enter submits it.
-    for (kept, creating, fields) in [
-        (true, false, &["id-pass"][..]),
-        (false, true, &["new-pass", "new-pass-2"][..]),
-    ] {
-        let html = render(kept, creating);
-        for field in fields {
-            let at = html.find(&format!("id=\"{field}\"")).expect(field);
-            let form = html[..at].rfind("<form").expect("inside a form");
-            assert!(
-                html[form..at].find("</form>").is_none(),
-                "{field} is outside its form: {html}"
-            );
-            let end = at + html[at..].find("</form>").expect("form closes");
-            assert!(
-                html[at..end].contains("type=\"submit\""),
-                "{field}: no submit button in its form: {html}"
-            );
-        }
-    }
+fn enter_in_the_passphrase_of_a_locked_key_unlocks_it() {
+    let html = render(Kept::Locked(vec![1, 2, 3]), false, false);
+    assert!(html.contains(&attr(FR.identity_kept)), "{html}");
+    let at = html.find("id=\"id-pass\"").expect("the field");
+    let form = html[..at].rfind("<form").expect("inside a form");
+    assert!(!html[form..at].contains("</form>"), "{html}");
+    let end = at + html[at..].find("</form>").expect("form closes");
+    assert!(html[at..end].contains("type=\"submit\""), "{html}");
+}
+
+#[test]
+fn a_damaged_record_is_no_key() {
+    assert_eq!(OpenKey::decode(""), None);
+    assert_eq!(OpenKey::decode("here\nabc"), None);
+    assert_eq!(OpenKey::decode("here\nabc\n@@"), None);
+    let empty = OpenKey::decode("here\nabc\nAAAA").expect("reads");
+    assert!(empty.unlock().is_none());
 }

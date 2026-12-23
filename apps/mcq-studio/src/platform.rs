@@ -7,7 +7,7 @@
 use dioxus::prelude::*;
 
 pub use mcq_player::platform::{
-    browser_language, download, file_name, remember_dark, remembered_dark, rng,
+    browser_language, copy_text, download, file_name, remember_dark, remembered_dark, rng,
 };
 
 /// The name sent with text pasted outside any field, which may hold a paper. No file name holds
@@ -85,6 +85,8 @@ const db = await new Promise((ok, ko) => {
 const DRAFT_KEY: &str = "current";
 /// Where the teacher's identity file is kept, still locked by its passphrase.
 const IDENTITY_KEY: &str = "identity";
+/// Where the key this computer opens by itself is kept (`crate::identity::OpenKey`).
+const OPEN_KEY: &str = "open-key";
 /// Where the last published package is kept, with its file name and title.
 const PUBLISHED_KEY: &str = "published";
 /// Where the teacher's draft waits while the sample class's paper is in the editor.
@@ -149,6 +151,18 @@ pub async fn keep_identity(base64: String) -> bool {
 /// The identity file kept by `keep_identity`, if any.
 pub async fn kept_identity() -> Option<String> {
     store_get(IDENTITY_KEY).await
+}
+
+/// Keeps the key this computer opens by itself, and asks the browser not to clear it when space
+/// runs short; an empty text forgets it.
+pub async fn keep_open_key(text: String) -> bool {
+    let _ = document::eval("navigator.storage?.persist?.();");
+    store_put(OPEN_KEY, text).await
+}
+
+/// What `keep_open_key` kept, if anything.
+pub async fn kept_open_key() -> Option<String> {
+    store_get(OPEN_KEY).await
 }
 
 /// Forgets the identity kept in this browser.
@@ -272,18 +286,6 @@ pub async fn read_clipboard() -> Option<String> {
         .flatten()
 }
 
-/// Puts `text` on the clipboard; false when the browser refuses. The text goes to the script
-/// as a message, never spliced into it.
-pub async fn copy_text(text: &str) -> bool {
-    let eval = document::eval(
-        "const t = await dioxus.recv(); try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; }",
-    );
-    if eval.send(text.to_string()).is_err() {
-        return false;
-    }
-    eval.join::<bool>().await.unwrap_or(false)
-}
-
 /// Asks the browser's yes/no question.
 pub async fn confirm(message: &str) -> bool {
     let eval = document::eval("const m = await dioxus.recv(); return window.confirm(m);");
@@ -373,6 +375,20 @@ if (e) e.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' }
 return true;
 "#;
     let eval = document::eval(SCRIPT);
+    let _ = eval.send(id.to_string());
+}
+
+/// Waits this many milliseconds.
+pub async fn wait(milliseconds: u32) {
+    let script = format!("await new Promise((r) => setTimeout(r, {milliseconds})); return 0;");
+    let _ = document::eval(&script).join::<u32>().await;
+}
+
+/// Shows one element of the page alone on the whole screen, for a projector; Escape leaves it.
+pub fn show_full_screen(id: &str) {
+    let eval = document::eval(
+        "const e = document.getElementById(await dioxus.recv()); if (e && e.requestFullscreen) e.requestFullscreen().catch(() => {});",
+    );
     let _ = eval.send(id.to_string());
 }
 

@@ -1,7 +1,7 @@
 # Class analysis
 
-Once the copies are in, the Studio tells the teacher what the class did not get and which
-questions to rewrite, in the order a teacher acts on it, the marks last. Everything is computed on
+Once the copies are in, the Studio tells the teacher what to explain again tomorrow, then gives
+the marks, then the details of every theme and question, folded. Everything is computed on
 the teacher's device from the published package (its answer key) and the sealed copies, which
 open with the teacher's identity only.
 
@@ -15,16 +15,43 @@ is out of all the copies that met the question, blanks included, so the shares o
 options and its "No answer" line add up to the class. The questions table and the question page
 say so.
 
+## To explain again
+
+The first thing on the page answers one question: what do I say to them tomorrow? It is computed
+by `mcq-analysis` (`lesson`), from counts a teacher can check, not from indices.
+
+A question is worth explaining again when at least a third of the copies that met it, and at least
+two of them, did not get full credit. For each:
+
+- **what they believed**: the wrong option most of them ticked, or, on a question with several
+  right answers, the right option most of them forgot. It is said only when it is shared: at least
+  2 students, 25 % of the class and 40 % of those who missed the question. Otherwise the page says
+  that each missed it in their own way;
+- **the right answer**, then **what to say**: the explanation written for the answer they
+  believed, else the question's rule, else the explanation of the right answer;
+- **who**, by name, and where to reread.
+
+Three questions show in full, the mistakes most students made first; the others take one line
+each, with the confusions of section 2 found in questions the class otherwise got.
+
+**A doubtful key comes before.** When the students who did best prefer another answer than the key
+(section 3), the page shows it first, with one button to make that answer the key and one to accept
+both. If the key is right, the same card says how many missed the question.
+
+Below, the themes the class holds: enough questions, and a mean success of 75 % and more.
+
 ## The marks at a glance
 
-Above the findings: the number of copies, the mean, the median, the standard deviation (of a
+Under the lesson: the number of copies, the mean, the median, the standard deviation (of a
 sample, n-1, from 2 copies), the lowest and highest marks and the mean time; then the marks
 counted in bands of 2 points (0 to 2, ..., 18 to 20, the last band closed), drawn as bars and
 read aloud as one sentence. The marks table at the end sorts by any column and marks the copies
 listed among those to look at closely. All of it is computed in `mcq-analysis` (`stats::summary`,
 `stats::histogram`).
 
-## 1. Themes to teach again
+## 1. By theme
+
+These figures are folded under "By theme"; the exports and the findings use the same rules.
 
 A theme needs at least 3 questions for its rate to mean something. It is to be taught again when
 the class's mean rate on it is under 50 %, or when at least 40 % of the class has to relearn it
@@ -34,7 +61,7 @@ them, every theme of a class around 12/20 would come up.
 When a theme to reteach holds a question whose key is in doubt (see below), the sentence says so:
 the notion may be fine, the question may not.
 
-Under the sentences, every theme with its number of questions, the class's mean rate as a bar,
+The table gives every theme with its number of questions, the class's mean rate as a bar,
 and how many students have it acquired (75 % and more), fragile (50 to 74 %) or to relearn (under
 50 %). A theme of fewer than 3 questions is marked indicative. The legend under the table is
 written from the constants the code applies (`mcq_grade::ACQUIRED_RATE`, `FRAGILE_RATE`,

@@ -100,14 +100,7 @@ pub fn revision_sheet(
                 .findings
                 .iter()
                 .any(|f| matches!(f, Finding::KeyDoubt { question: id, .. } if *id == question.id));
-            let revise = if question.course_ref.trim().is_empty() {
-                paper
-                    .theme(&question.theme_id)
-                    .map(|th| th.course_ref.clone())
-                    .unwrap_or_default()
-            } else {
-                question.course_ref.clone()
-            };
+            let revise = crate::lesson::revise(paper, &question).to_string();
             Some(Mistake {
                 number: paper
                     .questions

@@ -8,17 +8,15 @@ if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
     if (-not (Test-Path -LiteralPath $locator)) { throw 'Visual Studio C++ build tools are required.' }
     $studio = & $locator -latest -products '*' -property installationPath
     if (-not $studio) { throw 'Visual Studio C++ build tools are required.' }
-    # Launch-VsDevShell calls vswhere by name: make it findable.
-    $env:PATH = (Split-Path -Parent $locator) + ';' + $env:PATH
-    & (Join-Path $studio 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
-    if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
-        $installed = Get-ChildItem (Join-Path $studio 'VC/Tools/MSVC') -Directory |
-            Where-Object { Test-Path (Join-Path $_.FullName 'bin/HostX64/x64/link.exe') } |
-            Sort-Object Name -Descending | Select-Object -First 1
-        if (-not $installed) { throw 'No x64 MSVC linker found.' }
-        $env:PATH = (Join-Path $installed.FullName 'bin/HostX64/x64') + ';' + $env:PATH
-        $env:LIB = (Join-Path $installed.FullName 'lib/x64') + ';' + $env:LIB
-    }
+    # The linker alone: rustc and the crates that build C find the libraries and headers by
+    # themselves. WHY not Launch-VsDevShell: it took minutes on a busy computer.
+    $linker = Get-ChildItem (Join-Path $studio 'VC/Tools/MSVC') -Directory |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName 'bin/HostX64/x64' } |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'link.exe') } |
+        Select-Object -First 1
+    if (-not $linker) { throw 'No x64 MSVC linker found.' }
+    $env:PATH = "$linker;$env:PATH"
 }
 # Binaries are public: map the profile folder to "~" so no build reveals the author's paths.
 # cargo keys its cache on this flag, so every build must get the same one.

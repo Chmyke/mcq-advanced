@@ -32,6 +32,11 @@ getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] 
 # PITFALL: see apps/mcq-player/Cargo.toml (dioxus-web 0.7.10 needs web-sys's `Location`).
 web-sys = { version = "0.3", optional = true, default-features = false, features = ["Location"] }
 
+# The exam room and the teacher's documents folder: the installed program only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mcq-room.workspace = true
+dirs = "6"
+
 [build-dependencies]
 # The icon and name of the Windows program (build.rs); nothing of it ships in the program.
 winresource = "0.1"

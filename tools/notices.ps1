@@ -62,6 +62,7 @@ $copyright = [ordered]@{
     'math-core-renderer-internal' = @('Copyright (c) Hiromu Sugiura, Thomas MK')
     'profiling'                   = @('Copyright (c) 2020 Philip Degarmo and other contributors')
     'pulp-wasm-simd-flag'         = @('Copyright (c) 2021 sarah')
+    'qrcodegen'                   = @('Copyright (c) Project Nayuki. (MIT License) https://www.nayuki.io/page/qr-code-generator-library')
     'sledgehammer_bindgen'        = @('Copyright (c) Evan Almloff')
     'sledgehammer_utils'          = @('Copyright (c) Evan Almloff')
     'subsecond'                   = @('Copyright (c) Jonathan Kelley')

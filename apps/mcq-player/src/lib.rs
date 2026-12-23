@@ -11,6 +11,8 @@ pub mod markdown;
 pub mod platform;
 pub mod render;
 pub mod review;
+pub mod room;
+pub mod sealed_text;
 pub mod texts;
 pub mod unfinished;
 
