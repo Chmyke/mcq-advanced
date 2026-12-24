@@ -5,7 +5,8 @@
 #   2. The Windows installer is built here; the Linux archive comes from the Build workflow's run
 #      of that commit (tools/fetch-linux.ps1), once it has passed.
 #   3. The website checkout gets the online version (tools/build-site.ps1) and the downloads
-#      (its tools/import-mcq-advanced.py), passes its MCQ check, is committed, pushed, deployed
+#      (its tools/import-mcq-advanced.py, which also updates the home pages' download links),
+#      passes its MCQ check, is committed, pushed, deployed
 #      and checked live.
 #   4. tools/release-github.ps1 publishes the site's files as the GitHub release.
 # Pushing and deploying publish: run it only with the maintainer's go-ahead.
@@ -104,7 +105,7 @@ if ($live -ne $Version) {
         Invoke-Script 'build-site.ps1' @('-Out', (Join-Path $Site 'mcq-advanced'))
         Invoke-Checked 'import-mcq-advanced.py' { python (Join-Path $Site 'tools/import-mcq-advanced.py') $dist }
         Invoke-Checked 'check-mcq-advanced.py' { python (Join-Path $Site 'tools/check-mcq-advanced.py') }
-        Invoke-Checked 'git add (website)' { git -C $Site add -A mcq-advanced }
+        Invoke-Checked 'git add (website)' { git -C $Site add -A mcq-advanced index.html en/index.html }
         Invoke-Checked 'git commit (website)' { git -C $Site commit -q -m "mcq-advanced: version $Version" }
         Invoke-Checked 'git push (website)' { git -C $Site push -q origin HEAD:main }
     }
