@@ -3,7 +3,7 @@
 What a teacher or a student notices in each desktop version. `tools/release-github.ps1` takes the
 section of a version as the notes of its GitHub release, and refuses a version without one.
 
-## Unreleased
+## 0.6.0
 
 - **The exam room.** In class, the Studio opens a room: students scan a code or type an address and
   take the paper in their browser, on the same network, without internet. Their answers are kept
