@@ -9,9 +9,9 @@ Write a quiz, open the room: students scan a code and answer on any device, with
 the internet. Their copies arrive by themselves, marked, with what the class believed, who, and
 what to say to them.
 
-<p align="center"><img src="https://mickaelmancini.com/mcq-advanced/media/analysis-en.gif" alt="The Studio marks 32 fictional copies: 32 copies, mean 11.2 out of 20, median 11.7, standard deviation 4.6, a histogram of the marks and a fair reliability. Then the topics to teach again (Programming, 41 % success) and the shared confusions scroll by. The page of question 2 shows that 69 % of the class chose 5/6 while the key says 1/6; one click on &quot;Make 5/6 the key&quot; re-marks every copy and the mean goes from 11.2 to 12.0 out of 20."></p>
-<p align="center"><em>32 copies marked, a wrong key spotted and fixed: every mark changes at once.
-Real app, fictional class.</em></p>
+<p align="center"><img src="https://mickaelmancini.com/mcq-advanced/media/analysis-en.gif" alt="The Studio has marked 32 fictional copies and opens on what to explain again: three questions, with how many students made the same mistake. Each one is detailed: 14 students out of 32 believe that a price cut then raised by 20 % comes back to the same; the right answer, what to say and who is concerned follow. Then the key to check: it says 1/6, the best students chose 5/6. One click replaces it, every copy is marked again and the mean goes from 11.2 to 12.0 out of 20; the marks and their histogram follow."></p>
+<p align="center"><em>What to explain again, to whom, and what to say; then a wrong key, fixed in one
+click. Real app, fictional class.</em></p>
 
 **One program, for the teacher.** The Studio writes, opens the room, marks and analyses. It is a
 desktop program for Windows and Linux:
@@ -40,6 +40,10 @@ analysis of 32 fictional copies. The images on this page come from the
 - One click ends the exam and collects every copy, one opens the results, one shows the correction
   on every device. From afar, a link or a file does the same job.
 
+<p align="center"><img src="https://mickaelmancini.com/mcq-advanced/media/room-en.webp" alt="The exam room in the Studio: 3 copies handed in, 5 students still writing, each with their number of answers. There is no news from Jade W., but the answers are safe. One button ends the exam and collects the copies."></p>
+<p align="center"><em>Who is writing, who has handed in, who left. Every answer is already on the
+teacher's computer.</em></p>
+
 **Class analysis, the heart of it**
 - What to explain again, three questions at most: the wrong answer they believed, how many and
   who, the right answer, and what to say, from the explanation the teacher wrote.
@@ -64,7 +68,7 @@ analysis of 32 fictional copies. The images on this page come from the
     <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/sheet-en.webp" alt="Revision sheet of Hugo F., 15 out of 20: his three topics acquired at 75 %, then his mistakes. On question 2, whose key is being checked, the sheet tells him to ask in class; on question 7, his answer, the right one, the working and the rule to remember."><br><em>One sheet per student. Their mistakes, the right answer explained and the rule to remember.</em></td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/timeline-en.webp" alt="Timeline of Hugo F.&#x27;s copy, handed in after 8 minutes 07: one answer change, 9 exits from the exam window for 4 minutes away, a coloured strip, then each answer and each exit to the second."><br><em>The timeline of a copy. Every answer, every change of mind, every exit from the exam window.</em></td>
+    <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/timeline-en.webp" alt="Timeline of Hugo F.&#x27;s copy, handed in after 8 minutes 07: 9 exits from the exam window for 4 minutes away, a coloured strip, then each answer and each exit to the second."><br><em>The timeline of a copy. Every answer, every exit from the exam window.</em></td>
     <td width="50%"><img src="https://mickaelmancini.com/mcq-advanced/media/anomalies-en.webp" alt="Copies to look at closely: Elena V. and Milo Q. have the same answers, 9 identical mistakes among them; Hugo F. left the exam window 9 times; Rose C. went 7 minutes over the time limit."><br><em>Copies to look at closely. Facts, not accusations: yours to talk over with the student.</em></td>
   </tr>
 </table>
