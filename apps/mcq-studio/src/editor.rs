@@ -423,8 +423,8 @@ pub fn answer_key(question_id: &str, kind: Kind, index: usize) -> String {
     format!("{question_id}-{kind:?}-{index}")
 }
 
-/// Another question opens at its top, not where the previous one was scrolled.
-fn to_top() {
+/// Another question or another space opens at its top, not where the previous one was scrolled.
+pub fn to_top() {
     let _ = document::eval("setTimeout(() => window.scrollTo(0, 0), 0);");
 }
 
@@ -651,7 +651,7 @@ fn question_editor(
                             textarea {
                                 id: "x-{id}-{k}", class: "explanation-text", rows: "1",
                                 "data-field": "{Field::Explanation(k).name()}", "data-question": "{qid}",
-                                placeholder: "{t.explanation}, {t.student_sees}",
+                                placeholder: "{t.explanation_why}",
                                 value: "{option.explanation}",
                                 oninput: { let id = id.clone(); move |e: FormEvent| studio.write().edit_question(&id, Part::Explanation(state::letter(k)), |q| q.options[k].explanation = e.value()) },
                             }

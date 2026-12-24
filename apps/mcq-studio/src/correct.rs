@@ -985,15 +985,28 @@ fn point_view(
     let who = point.students();
     let names_title = fill(c.lesson_names, &[("n", who.len().to_string())]);
     let names = who.join(", ");
-    let share = pct(point.missed.len() as f64 / point.asked.max(1) as f64);
+    // The bar shows what the sentence says; beyond it, those who missed it another way.
+    let part = |n: usize| pct(n as f64 / point.asked.max(1) as f64);
+    let (alike, missed) = (point.students().len(), point.missed.len());
+    let (share, all) = (part(alike), part(missed));
+    let missed_line = (missed > alike).then(|| {
+        fill(
+            c.lesson_missed,
+            &[
+                ("n", missed.to_string()),
+                ("total", point.asked.to_string()),
+            ],
+        )
+    });
     let name = question_name(paper, &point.question, lang);
     let id = point.question.clone();
     rsx! {
-        article { class: "card lesson-point", "aria-label": "{name}",
+        article { class: "card lesson-point", id: "lesson-{rank}", "aria-label": "{name}",
             span { class: "lesson-rank", "aria-hidden": "true", "{rank}" }
             div { class: "lesson-body",
                 p { class: "lesson-cause", {sentence_view(cause)} }
-                div { class: "lesson-share", "aria-hidden": "true", style: "--share: {share}%" }
+                div { class: "lesson-share", "aria-hidden": "true", style: "--share: {share}%; --all: {all}%" }
+                if let Some(line) = missed_line { p { class: "muted small-text", "{line}" } }
                 div { class: "lesson-statement", {statement_view(question, &formulas)} }
                 p { class: "lesson-right", Glyph { icon: Icon::Check } " " {sentence_view(right)} }
                 if let Some(say) = say { p { strong { "{c.lesson_say}" } " " span { dangerous_inner_html: "{say}" } } }
@@ -1195,6 +1208,28 @@ pub fn report_view(
     let (doubts, points): (Vec<&Point>, Vec<&Point>) =
         report.lesson.iter().partition(|p| p.rival.is_some());
     let (shown, rest) = points.split_at(points.len().min(LESSON_POINTS));
+    // Read in one glance, before anything else: the theme, the question, how many share the mistake.
+    let brief: Vec<(String, String)> = shown
+        .iter()
+        .map(|p| {
+            let theme = paper
+                .question(&p.question)
+                .and_then(|q| paper.themes.iter().find(|t| t.id == q.theme_id))
+                .map(|t| format!("{} : ", t.title))
+                .unwrap_or_default();
+            let start = statement_start(paper, &p.question, 60);
+            let counts = [
+                ("n", p.students().len().to_string()),
+                ("total", p.asked.to_string()),
+            ];
+            // The count the list is sorted by.
+            let line = match p.cause {
+                Cause::Scattered => c.lesson_missed,
+                _ => c.lesson_alike,
+            };
+            (format!("{theme}{start}"), fill(line, &counts))
+        })
+        .collect();
     let others: Vec<(Sentence, String)> = rest
         .iter()
         .map(|p| {
@@ -1256,18 +1291,31 @@ pub fn report_view(
         EventHandler::new(move |column| on_action.call(ReportAction::SortMarks(column)));
     rsx! {
         {decisions_view(report, paper, &view.before, true, c, lang, on_action)}
-        for point in doubts { {doubt_view(point, paper, c, lang, on_action)} }
-        section { class: "lesson",
+        section { class: "card lesson-brief",
             h2 { "{c.lesson_title}" }
-            if shown.is_empty() {
+            if brief.is_empty() {
                 p { class: "ok-note", Glyph { icon: Icon::Check } " {c.lesson_none}" }
             } else {
+                ol {
+                    for (k, (name, count)) in brief.into_iter().enumerate() {
+                        li { key: "{k}",
+                            button { class: "link", onclick: move |_| platform::scroll_into_view(&format!("lesson-{}", k + 1)), "{name}" }
+                            " " span { class: "muted", "{count}" }
+                        }
+                    }
+                }
+            }
+            if let Some(line) = held { p { class: "lesson-acquired", Glyph { icon: Icon::Check } " {line}" } }
+        }
+        for point in doubts { {doubt_view(point, paper, c, lang, on_action)} }
+        section { class: "lesson",
+            if !shown.is_empty() {
+                h2 { "{c.lesson_details}" }
                 p { class: "muted small-text", "{c.lesson_rule}" }
             }
             for (k, point) in shown.iter().enumerate() {
                 {point_view(k + 1, point, paper, c, lang, on_action)}
             }
-            if let Some(line) = held { p { class: "lesson-acquired", Glyph { icon: Icon::Check } " {line}" } }
             if !others.is_empty() {
                 details { class: "card finding-group",
                     summary { "{more}" }
@@ -2165,88 +2213,96 @@ pub fn CorrectSpace(
         }
     };
     let sheet_texts = paper.as_ref().map_or((t, lang), paper_texts);
+    let on_results = current == Page::Results;
+    // Once the class is in, its analysis comes first: the files fold away under it, unless one of
+    // them asks for something.
+    let files = rsx! {
+        details { class: "card files-card", open: files_open,
+            summary { strong { "{c.files_title}" }
+                if !files_open { span { class: "muted", " {files_line}" } }
+            }
+            p { "{c.intro}" }
+            div { class: "actions",
+                label { class: "file",
+                    "{c.load_package}"
+                    input { r#type: "file", accept: ".mcqpack", class: "sr-only",
+                        onchange: move |e: FormEvent| async move {
+                            for file in e.files() {
+                                if let Ok(bytes) = file.read_bytes().await {
+                                    add(file.name(), bytes.to_vec());
+                                }
+                            }
+                        },
+                    }
+                }
+                if let Some(last) = offer_kept {
+                    button { onclick: move |_| add(last.file_name.clone(), last.package.clone()), "{c.use_published}" }
+                }
+                label { class: "file",
+                    "{c.add_copies}"
+                    input { r#type: "file", accept: ".mcqres,.zip,.txt", multiple: true, class: "sr-only",
+                        onchange: move |e: FormEvent| async move {
+                            for file in e.files() {
+                                if let Ok(bytes) = file.read_bytes().await {
+                                    add(file.name(), bytes.to_vec());
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+            p { class: "muted", "{c.drop_hint}" }
+            if let Some(line) = locked.clone() {
+                p { class: "notice locked-correction", Glyph { icon: Icon::Lock } " {line}" }
+            } else if let Some(line) = package_line { p { strong { "{line}" } } }
+            // The end code to give the candidates, found from the package (Publish batch).
+            if let Some(package) = package_bytes { crate::sheets::PackageCodes { package, identity, t } }
+            for (k, (paper_id, line)) in others.into_iter().enumerate() {
+                div { key: "{k}", class: "notice warn",
+                    p { Glyph { icon: Icon::Info } " {line}" }
+                    p { class: "small-text", "{c.other_version_rule}" }
+                    button { class: "small", onclick: move |_| correction.write().drop_other(paper_id), "{c.drop_other}" }
+                }
+            }
+            if locked.is_none() {
+                p { "{copies_line}" }
+                if counted == 0 && copies > 0 && paper.is_some() {
+                    p { class: "notice warn", "{fill(c.no_match, &[(\"n\", copies.to_string())])}" }
+                }
+                if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
+            }
+            if foreign > 0 { p { class: "notice", Glyph { icon: Icon::Lock } " {fill(c.foreign_files, &[(\"n\", foreign.to_string())])}" } }
+            if !refused.is_empty() {
+                h3 { Glyph { icon: Icon::Warning } " {c.refused}" }
+                ul { class: "refused", for (k, (name, why)) in refused.into_iter().enumerate() { li { key: "{k}", span { class: "mono", "{name}" } " ({why})" } } }
+            }
+            if !sample {
+                p { class: "muted small-text", Glyph { icon: Icon::Lock } " {c.kept_note}" }
+            }
+            if copies > 0 || waiting > 0 {
+                div { class: "actions danger-zone",
+                    IconButton { class: "danger", icon: Icon::Trash, label: c.clear, shown: true,
+                        onclick: move |_| async move {
+                            let n = correction.peek().copies.len();
+                            if platform::confirm(&fill(c.confirm_clear, &[("n", n.to_string())])).await {
+                                correction.write().clear_copies();
+                                page.set(Page::Results);
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    };
 
     rsx! {
         div { class: "correct-space",
             // Only when copies wait for a key: otherwise there is nothing to ask.
             if !sample && identity.read().is_none() && (waiting > 0 || foreign > 0) { IdentityCard { identity, needed: true, t } }
-            // Once the class is in, its analysis comes first: the files fold away, unless one of
-            // them asks for something.
-            details { class: "card files-card", open: files_open,
-                summary { strong { "{c.files_title}" }
-                    if !files_open { span { class: "muted", " {files_line}" } }
-                }
-                p { "{c.intro}" }
-                div { class: "actions",
-                    label { class: "file",
-                        "{c.load_package}"
-                        input { r#type: "file", accept: ".mcqpack", class: "sr-only",
-                            onchange: move |e: FormEvent| async move {
-                                for file in e.files() {
-                                    if let Ok(bytes) = file.read_bytes().await {
-                                        add(file.name(), bytes.to_vec());
-                                    }
-                                }
-                            },
-                        }
-                    }
-                    if let Some(last) = offer_kept {
-                        button { onclick: move |_| add(last.file_name.clone(), last.package.clone()), "{c.use_published}" }
-                    }
-                    label { class: "file",
-                        "{c.add_copies}"
-                        input { r#type: "file", accept: ".mcqres,.zip,.txt", multiple: true, class: "sr-only",
-                            onchange: move |e: FormEvent| async move {
-                                for file in e.files() {
-                                    if let Ok(bytes) = file.read_bytes().await {
-                                        add(file.name(), bytes.to_vec());
-                                    }
-                                }
-                            },
-                        }
-                    }
-                }
-                p { class: "muted", "{c.drop_hint}" }
-                if let Some(line) = locked.clone() {
-                    p { class: "notice locked-correction", Glyph { icon: Icon::Lock } " {line}" }
-                } else if let Some(line) = package_line { p { strong { "{line}" } } }
-                // The end code to give the candidates, found from the package (Publish batch).
-                if let Some(package) = package_bytes { crate::sheets::PackageCodes { package, identity, t } }
-                for (k, (paper_id, line)) in others.into_iter().enumerate() {
-                    div { key: "{k}", class: "notice warn",
-                        p { Glyph { icon: Icon::Info } " {line}" }
-                        p { class: "small-text", "{c.other_version_rule}" }
-                        button { class: "small", onclick: move |_| correction.write().drop_other(paper_id), "{c.drop_other}" }
-                    }
-                }
-                if locked.is_none() {
-                    p { "{copies_line}" }
-                    if counted == 0 && copies > 0 && paper.is_some() {
-                        p { class: "notice warn", "{fill(c.no_match, &[(\"n\", copies.to_string())])}" }
-                    }
-                    if waiting > 0 { p { class: "notice warn", "{fill(c.waiting, &[(\"n\", waiting.to_string())])}" } }
-                }
-                if foreign > 0 { p { class: "notice", Glyph { icon: Icon::Lock } " {fill(c.foreign_files, &[(\"n\", foreign.to_string())])}" } }
-                if !refused.is_empty() {
-                    h3 { Glyph { icon: Icon::Warning } " {c.refused}" }
-                    ul { class: "refused", for (k, (name, why)) in refused.into_iter().enumerate() { li { key: "{k}", span { class: "mono", "{name}" } " ({why})" } } }
-                }
-                if !sample {
-                    p { class: "muted small-text", Glyph { icon: Icon::Lock } " {c.kept_note}" }
-                }
-                if copies > 0 || waiting > 0 {
-                    div { class: "actions danger-zone",
-                        IconButton { class: "danger", icon: Icon::Trash, label: c.clear, shown: true,
-                            onclick: move |_| async move {
-                                let n = correction.peek().copies.len();
-                                if platform::confirm(&fill(c.confirm_clear, &[("n", n.to_string())])).await {
-                                    correction.write().clear_copies();
-                                    page.set(Page::Results);
-                                }
-                            },
-                        }
-                    }
-                }
+            if files_open {
+                {files.clone()}
+            } else if on_results {
+                p { class: "muted files-line", "{files_line}" }
             }
             if let Some(sheet) = sheet {
                 {back}
@@ -2265,6 +2321,7 @@ pub fn CorrectSpace(
                 {question_view(report, paper, id, &before, studio.read().project.paper.question(id).is_some(), t, lang, on_action)}
             } else if let (Some(report), Some(paper)) = (report, paper) {
                 if !report.students.is_empty() {
+                    {report_view(&report, &paper, &ViewState { marks: marks_sort(), questions: questions_sort(), before: before.clone() }, t, lang, on_action)}
                     div { class: "actions export-bar",
                         IconMenu { icon: Icon::Download, label: c.export, tip: c.tip_export, shown: true,
                             button { onclick: { let (r, p) = (report.clone(), paper.clone()); move |_| downloaded(labels.files[0], csv::notes(&p, &r, labels)) }, "{c.export_notes}" }
@@ -2273,7 +2330,6 @@ pub fn CorrectSpace(
                         }
                         if let Some(line) = message() { span { role: "status", class: "muted", "{line}" } }
                     }
-                    {report_view(&report, &paper, &ViewState { marks: marks_sort(), questions: questions_sort(), before: before.clone() }, t, lang, on_action)}
                     if !all_sheets.is_empty() {
                         div { class: "screen-hidden all-sheets", "data-sheet": "all-sheets",
                             for (k, sheet) in all_sheets.iter().enumerate() {
@@ -2283,6 +2339,7 @@ pub fn CorrectSpace(
                     }
                 }
             }
+            if !files_open && on_results { {files} }
         }
     }
 }

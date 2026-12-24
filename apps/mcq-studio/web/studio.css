@@ -104,8 +104,8 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .block-actions button { border-color: transparent; background: none; color: var(--muted); }
 :is(.block, .answer):is(:hover, :focus-within) .block-actions button { border-color: var(--border); color: var(--text); }
 .answers .answer-texts input.answer-text { margin: 0; }
-.answers .answer-texts textarea.explanation-text { margin: .15rem 0 0; padding-block: .2rem; min-height: 0; font-size: .9em; border-color: transparent; background: none; resize: none; field-sizing: content; display: block; }
-.answers .answer-texts textarea.explanation-text:is(:hover, :focus) { border-color: var(--border); background: var(--surface); }
+.answers .answer-texts textarea.explanation-text { margin: .15rem 0 0; padding-block: .2rem; min-height: 0; font-size: .9em; border-style: dashed; border-color: var(--border); background: none; resize: none; field-sizing: content; display: block; }
+.answers .answer-texts textarea.explanation-text:is(:hover, :focus) { border-style: solid; background: var(--surface); }
 .menu-note { max-width: 20rem; margin: .4rem .7rem; }
 .code-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .8rem; }
 .code-text { background: var(--code-bg) !important; white-space: pre; overflow-x: auto; tab-size: 4; }
@@ -257,7 +257,13 @@ button.recording { background: var(--ko); color: var(--accent-text); border-colo
 .lesson-body > p { margin: .45rem 0; }
 .lesson-body > .lesson-cause { margin-top: .15rem; font-size: 1.15em; font-weight: 700; }
 /* The share of the class that missed it. */
-.lesson-share { height: .3rem; max-width: 24rem; border-radius: .15rem; background: linear-gradient(to right, var(--ko) var(--share), var(--border) var(--share)); }
+.lesson-share { height: .3rem; max-width: 24rem; border-radius: .15rem; background: linear-gradient(to right, var(--ko) var(--share), color-mix(in srgb, var(--ko) 40%, var(--border)) var(--share) var(--all), var(--border) var(--all)); }
+.lesson-brief h2 { margin-top: 0; font-size: 1.5rem; }
+.lesson-brief ol { margin: .4rem 0; padding-left: 1.4rem; font-size: 1.1em; }
+.lesson-brief li { margin: .3rem 0; }
+.lesson-brief li::marker { color: var(--accent); font-weight: 700; }
+.lesson-brief button.link { font-weight: 600; text-align: left; }
+.files-line { margin: .2rem 0 .8rem; }
 .lesson-statement { margin: .6rem 0; padding-left: .8rem; border-left: 3px solid var(--border); color: var(--muted); }
 .lesson-statement .prose > :first-child { margin-top: 0; } .lesson-statement .prose > :last-child { margin-bottom: 0; }
 .lesson-statement pre { max-height: 14rem; overflow: auto; }

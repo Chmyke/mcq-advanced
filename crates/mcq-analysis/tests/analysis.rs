@@ -181,6 +181,30 @@ fn discrimination_needs_eight_copies() {
 }
 
 #[test]
+fn a_key_is_doubted_when_the_best_agree_not_when_one_slips() {
+    let p = paper(6, 2);
+    // The better the rank, the more right answers besides the first question.
+    let class = |students: usize, prefer_rival: usize| {
+        let copies: Vec<Copy> = (0..students)
+            .map(|k| {
+                let right = 5 - 5 * k / students;
+                let first = if k < prefer_rival { 2 } else { 0 };
+                let mut picks = vec![Some(first)];
+                picks.extend((0..5).map(|q| Some(if q < right { 0 } else { 1 })));
+                copy(&p, &format!("S{k:02}"), &picks, 600)
+            })
+            .collect();
+        analyse(&p, ID, &copies)
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::KeyDoubt { question, .. } if question == "q0"))
+    };
+    assert!(!class(8, 1), "one slip in a small class");
+    assert!(!class(8, 2), "two slips in a small class");
+    assert!(class(12, 5), "the best of the class agree against the key");
+}
+
+#[test]
 fn odd_copies_are_reported_never_judged() {
     let p = paper(20, 2);
     let mut other = scored(&p, "Other", 20);

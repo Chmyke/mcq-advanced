@@ -38,6 +38,9 @@ pub const WEAK_DISCRIMINATION: f64 = 0.1;
 /// A distractor that separates strong from weak students by at least this much, and better than
 /// the key, is probably the right answer: the key is in doubt.
 pub const RIVAL_DISCRIMINATION: f64 = 0.2;
+/// A key is doubted on the word of this many of the best students at least: in a small class, one
+/// or two of them slipping proves nothing, and a false alarm costs the teacher's trust.
+pub const DOUBT_STUDENTS: usize = 3;
 /// A wrong option ticked by at least this share of the class reveals a shared confusion, as does
 /// a right option of a multiple-answer question that this share of the class left unticked...
 pub const TRAP_RATE: f64 = 0.25;
@@ -119,6 +122,8 @@ pub struct QuestionStats {
     pub partial: u32,
     /// Mean credit, from 0 to 1: the share of the class who got it.
     pub facility: f64,
+    /// Students in the upper group, and as many in the lower.
+    pub group: usize,
     /// Upper group facility minus lower group facility, from -1 to 1.
     pub discrimination: Option<f64>,
     /// Correlation between the question and the rest of the paper.
@@ -687,6 +692,7 @@ fn question_stats(
         } else {
             column.iter().sum::<f64>() / f64::from(asked)
         },
+        group: upper.len(),
         discrimination: items.then(|| group_facility(upper) - group_facility(lower)),
         point_biserial: if items {
             stats::correlation(&column, &rest)
@@ -733,6 +739,7 @@ fn findings(report: &Report) -> Vec<Finding> {
         }
         let mut doubt = false;
         if let Some(d) = q.discrimination {
+            let students = |share: f64| (share * q.group as f64).round() as usize;
             // A good distractor tempts weak students more than strong ones; one that does the
             // reverse, better than the key, is probably the right answer.
             let rival = q
@@ -741,9 +748,12 @@ fn findings(report: &Report) -> Vec<Finding> {
                 .filter(|o| !o.is_correct)
                 .map(|o| (o, o.upper_rate - o.lower_rate))
                 .filter(|(_, od)| *od >= RIVAL_DISCRIMINATION && *od > d)
+                // The best students do choose it: most of them, not merely more than the others.
+                .filter(|(o, _)| o.upper_rate > 0.5 && students(o.upper_rate) >= DOUBT_STUDENTS)
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(o, _)| o);
-            if d < 0.0 || rival.is_some() {
+            let reversed = d < 0.0 && students(-d) >= DOUBT_STUDENTS;
+            if reversed || rival.is_some() {
                 doubt = true;
                 review.push((
                     6,

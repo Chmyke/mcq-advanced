@@ -249,8 +249,9 @@ fn the_diagnosis_reads_as_sentences_in_the_teachers_order() {
             .unwrap_or_else(|| panic!("{needle}: {html}"))
     };
     let order = [
-        at("Vérifiez d&#39;abord votre corrigé"),
         at("À réexpliquer"),
+        at("Vérifiez votre corrigé"),
+        at("Quoi dire en classe"),
         at(">Notes<"),
         at("Copies à regarder de près"),
         at("Par thème"),

@@ -258,7 +258,8 @@ pub fn RoomPanel(
                 Step::Open => rsx! {
                     div { class: "actions",
                         button { class: "primary", disabled: now.rows.is_empty(), onclick: end, "{t.room_end}" }
-                        {close_button(live, correction, identity, writing, t)}
+                        // Once someone writes, one way out: the one that collects the copies.
+                        if now.rows.is_empty() { {close_button(live, correction, identity, 0, t)} }
                     }
                     p { class: "muted small-text", "{t.room_safe}" }
                 },
@@ -267,7 +268,13 @@ pub fn RoomPanel(
                         p { class: "notice", Glyph { icon: Icon::Check } " {t.room_correction_shown}" }
                     }
                     div { class: "actions",
-                        button { class: "primary", onclick: move |_| studio.write().space = Space::Correct, "{t.room_see_results}" }
+                        button { class: "primary",
+                            onclick: move |_| {
+                                studio.write().space = Space::Correct;
+                                crate::editor::to_top();
+                            },
+                            "{t.room_see_results}"
+                        }
                         if now.step == Step::Over && host.has_correction() {
                             button {
                                 onclick: {

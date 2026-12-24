@@ -12,7 +12,8 @@ section of a version as the notes of its GitHub release, and refuses a version w
   has handed in, ends the exam, reads the results, and shows the correction on every device.
 - **What to explain again comes first.** Correct opens on three questions at most: what the
   students believed, how many and who, the right answer, and what to say to them. A key the best
-  students contradict comes before, fixed in one click. Statistics are still there, below.
+  students contradict comes right after, fixed in one click, and one slip in a small class no
+  longer casts doubt on a key. Statistics are still there, below.
 - **No key to understand.** The first publication creates it in silence; the Studio offers to save
   it afterwards. Teachers who have a key keep it.
 - **One program.** MCQ Advanced Candidate is gone: a browser is enough for students.

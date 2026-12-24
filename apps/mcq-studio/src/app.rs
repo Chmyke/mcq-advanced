@@ -288,6 +288,7 @@ pub fn App() -> Element {
                                     // A notice belongs to the space it came from.
                                     if studio.peek().space != s {
                                         notice.set(None);
+                                        crate::editor::to_top();
                                     }
                                     studio.write().space = s;
                                 },

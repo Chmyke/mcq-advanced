@@ -34,8 +34,10 @@ two of them, did not get full credit. For each:
 Three questions show in full, the mistakes most students made first; the others take one line
 each, with the confusions of section 2 found in questions the class otherwise got.
 
-**A doubtful key comes before.** When the students who did best prefer another answer than the key
-(section 3), the page shows it first, with one button to make that answer the key and one to accept
+The page opens on their list alone, read in one glance, each leading to its details.
+
+**A doubtful key comes next.** When the students who did best prefer another answer than the key
+(section 3), the page shows it right after the list, with one button to make that answer the key and one to accept
 both. If the key is right, the same card says how many missed the question.
 
 Below, the themes the class holds: enough questions, and a mean success of 75 % and more.
@@ -95,7 +97,7 @@ down, at least one) are compared.
 
 | Finding | Rule |
 |---|---|
-| Key to check | Discrimination (upper minus lower group success) is negative, or a distractor separates strong and weak students by at least 0.2 and better than the key: it behaves like the right answer. Nothing else is said about the question. |
+| Key to check | Discrimination (upper minus lower group success) is negative by at least three students, or a distractor chosen by most of the upper group, three students at least, separates strong and weak students by at least 0.2 and better than the key: it behaves like the right answer. In a class of about ten, one slip among the best is not a doubt. Nothing else is said about the question. |
 | Too hard | 15 % of the class or fewer got it. |
 | Dead distractors | From 8 copies, distractors nobody chose. |
 | Too easy | 95 % or more got it. |
