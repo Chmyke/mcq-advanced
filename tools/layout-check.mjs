@@ -5,7 +5,8 @@
 // The exam's bottom bar (`the_exam_markup_is_handed_to_the_motion_check`) shows icons alone up to
 // 400px, icons and words above, and always fits the window. "Hand in" keeps its word at every
 // width: an icon alone was taken for "send a message".
-// Then the Studio's bar and question list, from its own render test (see `studio` below).
+// Then the Studio's bar and question list, from its own render test (see `studio` below), and the
+// exam room's list of students (see `room` below).
 // Run (after `cargo test`): node tools/layout-check.mjs [screenshot.png]
 // The optional screenshot shows the theme lines at phone width with the longest names tried.
 
@@ -129,6 +130,30 @@ async function studio(send, run, frameId) {
   }
 }
 
+// The exam room's list, one student per state, with the Studio's own stylesheet and words: every
+// name shows, whole when it is short, and no state leaves its box. The rows are the ones room.rs
+// writes; a student gone silent once lost their name to the length of what is said of them.
+const ROOM_NAMES = ['Lou B.', 'Alice Martin', 'Maximilien-Alexandre de la Rochefoucauld-Montmorency'];
+async function room(send, run) {
+  const texts = readFileSync(join(root, 'apps', 'mcq-studio', 'src', 'texts.rs'), 'utf8');
+  const silent = [...texts.matchAll(/room_row_silent: "([^"]+)"/g)].map((m) => m[1]);
+  if (silent.length !== 2) throw new Error('The words for a silent student are not in texts.rs.');
+  const rows = ROOM_NAMES.flatMap((name) => [...silent.map((s) => `12/40 · ${s}`), '12/40'].map((state) =>
+    `<li class="silent"><span class="room-name">${name}</span><span class="room-state">${state}</span></li>`)).join('');
+  for (const width of STUDIO_WIDTHS) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    const seen = await run(`(() => { const main = document.querySelector('.studio-main');
+      main.innerHTML = ${JSON.stringify(`<section class="card room"><ul class="room-rows">${rows}</ul></section>`)};
+      return [...main.querySelectorAll('li')].map((li) => { const [name, state] = li.children, r = (e) => e.getBoundingClientRect();
+        return { name: name.textContent, width: r(name).width, cut: name.scrollWidth > name.clientWidth + 1, out: r(state).right > r(li).right + 0.5 || r(name).right > r(li).right + 0.5 }; }); })()`);
+    for (const row of seen) {
+      const where = `exam room, ${width}px, "${row.name.slice(0, 20)}"`;
+      if (row.width < 30 || (row.cut && row.name.length < 20)) failures.push(`${where}: the name is squeezed (${Math.round(row.width)}px)`);
+      if (row.out) failures.push(`${where}: the line leaves its box`);
+    }
+  }
+}
+
 const overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
 const { send, close } = await launch(1280, 900);
@@ -188,6 +213,7 @@ try {
   }
 
   await studio(send, run, frameTree.frame.id);
+  await room(send, run);
 } finally {
   await close();
 }
@@ -195,4 +221,4 @@ if (failures.length > 0) {
   for (const f of failures) console.log(`layout: ${f}`);
   process.exit(1);
 }
-console.log(`layout: theme lines OK at ${WIDTHS.join(', ')} px; exam bar OK at ${NAV_WIDTHS.join(', ')} px; Studio bar and question list OK at ${STUDIO_WIDTHS.join(', ')} px`);
+console.log(`layout: theme lines OK at ${WIDTHS.join(', ')} px; exam bar OK at ${NAV_WIDTHS.join(', ')} px; Studio bar, question list and exam room OK at ${STUDIO_WIDTHS.join(', ')} px`);

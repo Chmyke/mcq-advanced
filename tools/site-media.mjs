@@ -4,7 +4,8 @@
 // reading the correction) and five WebP stills of the sample class, in each language.
 // Microsoft Edge (headless) is driven like a teacher or a student would; frames are taken between
 // scripted steps, so the timing is exact, and ffmpeg makes each GIF (palette of its own frames).
-// Run: node tools/site-media.mjs <site folder with studio/, player/ and demo/> <output folder>
+// Run: node tools/site-media.mjs <site folder with studio/, player/ and demo/> <output folder> [part-lang ...]
+// Parts: analysis, write, student, stills; without any, all of them in both languages.
 // (the folder tools/build-site.ps1 writes). Writes <output>/<name>-<lang>.gif|webp, nothing else;
 // the website keeps them in mcq-advanced/media/ and its check holds each GIF under 2 MB.
 // Needs Node, Microsoft Edge and ffmpeg; takes a few minutes, so tools/build-site.ps1 does not
@@ -16,9 +17,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EDGE, launch, serve, sleep, steps } from './edge.mjs';
 
-const [site, out] = process.argv.slice(2).map((p) => p && resolve(p));
+const [site, out] = process.argv.slice(2, 4).map((p) => p && resolve(p));
 if (!site || !out) {
-  console.error('usage: node tools/site-media.mjs <site folder> <output folder>');
+  console.error('usage: node tools/site-media.mjs <site folder> <output folder> [part-lang ...]');
   process.exit(2);
 }
 if (!EDGE) throw new Error('Microsoft Edge is required to record the website demos.');
@@ -142,13 +143,13 @@ async function sampleClass(base, lang, width, height) {
   await sleep(1500);
   await page.run("document.querySelectorAll('nav.spaces button')[3].click()");
   await page.waitFor("document.querySelector('.report-head')", 'the class report');
-  await page.run("document.querySelector('details.tour').open = false; const s = document.querySelector('.status-line [role=status]'); if (s) s.textContent = ''");
+  await page.run("const tour = document.querySelector('details.tour'); if (tour) tour.open = false; const s = document.querySelector('.status-line [role=status]'); if (s) s.textContent = ''");
   await sleep(800);
   return browser;
 }
 
-// 1. The analysis: marks, themes, confusions, then question 2's wrong key replaced by the answer
-// most of the class chose; every copy is marked again and the mean moves.
+// 1. The analysis: what to explain again, why, then a wrong key replaced by the answer most of the
+// class chose; every copy is marked again and the mean moves, then the marks and their histogram.
 async function analysis(base, lang) {
   const width = 1280, height = 760;
   const browser = await sampleClass(base, lang, width, height);
@@ -156,24 +157,24 @@ async function analysis(base, lang) {
     const { page } = browser;
     const r = recorder(browser, { width, height });
     const top = (await page.run("document.querySelector('.studio-bar').getBoundingClientRect().bottom")) + 14;
-    const finding = (i) => `document.querySelectorAll('section.card.finding-group')[${i}]`;
-    await page.run(`scrollTo(0, document.querySelector('.report-head').getBoundingClientRect().top + scrollY - ${top})`);
+    const show = (selector) => `document.querySelector('${selector}')`;
+    await page.run(`scrollTo(0, ${show('.lesson-brief')}.getBoundingClientRect().top + scrollY - ${top})`);
     await sleep(400);
-    await r.hold(2.6);
-    await r.scrollTo(finding(0), 12, top);
-    await r.hold(2.2);
-    await r.scrollTo(finding(1), 10, top);
-    await r.hold(2.0);
-    await r.pointer(true);
-    await r.click(`${finding(2)}.querySelector('button')`, 0.3);
-    await page.waitFor("document.querySelector('.question-page')", 'the question page');
-    await page.run(`scrollTo(0, document.querySelector('.question-page').getBoundingClientRect().top + scrollY - ${top})`);
-    await sleep(500);
+    await r.hold(3.2);
+    await r.scrollTo(show('#lesson-1'), 12, top);
+    await r.hold(3.2);
+    await r.scrollTo(show('.lesson-doubt'), 10, top);
     await r.hold(2.4);
-    // The decisions: Neutralize, Accept as well, then Replace the key by the first wrong option.
-    await r.click("document.querySelectorAll('.question-page button')[2]", 0.2);
-    await sleep(600);
+    await r.pointer(true);
+    await r.click(show('.lesson-doubt button.primary'), 0.2);
+    await page.waitFor("!document.querySelector('.lesson-doubt')", 'the key replaced');
     await r.pointer(false);
+    await page.run('scrollTo(0, 0)');
+    await sleep(400);
+    await r.hold(2.8);
+    // A cut, not a scroll: a whole report flying past weighs more than all the rest.
+    await page.run(`scrollTo(0, ${show('.report-head')}.getBoundingClientRect().top + scrollY - ${top})`);
+    await sleep(300);
     await r.hold(3.6);
     r.gif(join(out, `analysis-${lang}.gif`), 960);
   } finally {
@@ -290,16 +291,20 @@ async function student(base, lang) {
 // element without it), the sticky bars and floating buttons hidden. Fixed heights, so that the
 // website's width and height attributes stay true from one recording to the next.
 const STILLS = {
-  questions: { show: "document.querySelectorAll('section.card')[5]", height: 610 },
-  anomalies: { show: "document.querySelectorAll('section.card.finding-group')[3]" },
+  questions: {
+    action: "document.querySelector('table.questions').closest('details').open = true",
+    show: "document.querySelector('table.questions').closest('details')",
+    height: 610,
+  },
+  anomalies: { show: "document.querySelector('section.card.finding-group')" },
   sheet: {
-    action: "[...document.querySelectorAll('section.card')].at(-1).querySelectorAll('tbody tr')[12].querySelectorAll('button')[0].click()",
-    show: "[...document.querySelectorAll('section.card')].at(-1)",
+    action: "document.querySelectorAll('.report-head tbody tr')[12].querySelectorAll('button')[0].click()",
+    show: "document.querySelector('.revision-sheet')",
     height: 850,
   },
   timeline: {
-    action: "[...document.querySelectorAll('section.card')].at(-1).querySelectorAll('tbody tr')[12].querySelectorAll('button')[1].click()",
-    show: "[...document.querySelectorAll('section.card')].at(-1)",
+    action: "document.querySelectorAll('.report-head tbody tr')[12].querySelectorAll('button')[1].click()",
+    show: "document.querySelector('.timeline')",
     height: 526,
   },
   paper: {
@@ -337,11 +342,14 @@ mkdirSync(out, { recursive: true });
 const server = await serve(site);
 try {
   const base = `http://127.0.0.1:${server.address().port}`;
-  for (const lang of LANGS) {
-    await analysis(base, lang);
-    await write(base, lang);
-    await student(base, lang);
-    await stills(base, lang);
+  const parts = { analysis, write, student, stills };
+  const all = LANGS.flatMap((lang) => Object.keys(parts).map((part) => `${part}-${lang}`));
+  const asked = process.argv.length > 4 ? process.argv.slice(4) : all;
+  const unknown = asked.filter((name) => !all.includes(name));
+  if (unknown.length) throw new Error(`Unknown part: ${unknown.join(', ')}`);
+  for (const name of asked) {
+    const [part, lang] = name.split('-');
+    await parts[part](base, lang);
   }
 } finally {
   server.close();
